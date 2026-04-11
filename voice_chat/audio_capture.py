@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 
 import numpy as np
@@ -29,6 +30,11 @@ FRAME_SAMPLES = 512  # silero-vad's required frame size at 16kHz (~32ms)
 class AudioChunk:
     """A speech segment ready to be transcribed."""
     pcm: np.ndarray  # int16 mono PCM at SAMPLE_RATE
+    # Wall-clock time at which the chunk was captured (end of speech +
+    # trailing silence). Used by the state machine to distinguish "this
+    # audio was captured while Claude's TTS was playing" from "this audio
+    # was captured after". Transcription latency doesn't matter.
+    captured_at: float = 0.0
 
 
 class AudioCapture:
@@ -132,7 +138,7 @@ class AudioCapture:
                             n_frames,
                             duration_s,
                         )
-                        chunk = AudioChunk(pcm=pcm)
+                        chunk = AudioChunk(pcm=pcm, captured_at=time.time())
                         # Hand off to asyncio queue from this thread
                         try:
                             self.loop.call_soon_threadsafe(

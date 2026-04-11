@@ -139,6 +139,11 @@ class ConversationLoop:
         self.cpu_pool = cpu_pool
         self.audio_capture = audio_capture
         self.conv = ConversationState(session_id=claude_runner.session_id)
+        # Wall-clock time at which the last TTS playback ended. Segments
+        # whose audio was captured before this are echoes of Claude's own
+        # voice leaking through the mic; we drop them regardless of what
+        # state the machine is in when they arrive.
+        self.tts_ended_at: float = 0.0
 
     async def run(self) -> None:
         """Main consume loop: pull transcribed segments, check keywords,
@@ -148,12 +153,26 @@ class ConversationLoop:
         while True:
             seg: TranscribedSegment = await self.text_queue.get()
             log.debug(
-                "[loop] received segment: %r (state=%s)",
+                "[loop] received segment: %r (state=%s, captured_at=%.3f)",
                 seg.text,
                 self.conv.state.name,
+                seg.captured_at,
             )
             async with self.conv.lock:
                 state = self.conv.state
+
+                # PRIMARY ECHO GUARD: if the audio for this segment was captured
+                # before the last TTS playback ended, it's an echo of Claude's
+                # voice picked up by the mic. Drop it regardless of state —
+                # this is independent of transcription latency so it works
+                # even when MLX takes 2+ seconds to process a long chunk.
+                if seg.captured_at and seg.captured_at < self.tts_ended_at:
+                    log.debug(
+                        "[loop] dropped echo segment (captured %.2fs before tts_ended): %r",
+                        self.tts_ended_at - seg.captured_at,
+                        seg.text[:80],
+                    )
+                    continue
 
                 # During SPEAKING or SENDING, we're receiving echoes of Claude's
                 # own TTS (captured by the mic). We drop everything EXCEPT an
@@ -202,6 +221,10 @@ class ConversationLoop:
         if self.conv.tts_task and not self.conv.tts_task.done():
             log.debug("[loop] cancelling tts_task")
             self.conv.tts_task.cancel()
+        # Mark TTS as ended now so any still-in-flight echo segments get
+        # dropped by the captured_at guard in the main loop.
+        import time as _time
+        self.tts_ended_at = _time.time()
         # Don't wait for it to finish — fire-and-forget. Its finally block
         # handles state cleanup.
         self.conv.state = State.LISTENING
@@ -294,24 +317,15 @@ class ConversationLoop:
             await self.tts.speak(parsed.narration)
             log.debug("[loop] TTS finished normally")
 
-            # ECHO DRAIN: audio captured during SPEAKING is transcribed with
-            # ~1s of latency on the thread pool. If we flip to IDLE right
-            # when TTS ends, those in-flight transcriptions arrive on the
-            # queue during IDLE and get appended to the user's next turn —
-            # contaminating it with a word-for-word echo of Claude's reply.
-            #
-            # Hold state as SPEAKING for a grace period so the main loop
-            # keeps dropping arriving segments, then drain the queue.
-            await asyncio.sleep(1.0)
-            drained = 0
-            while not self.text_queue.empty():
-                try:
-                    self.text_queue.get_nowait()
-                    drained += 1
-                except asyncio.QueueEmpty:
-                    break
-            if drained:
-                log.debug("[loop] drained %d echo segments after SPEAKING", drained)
+            # Mark the wall-clock time at which TTS playback ended. The main
+            # loop will drop any arriving segment whose audio was captured
+            # before this — those are echoes of Claude's own voice that the
+            # mic picked up during TTS, being transcribed and delivered late.
+            # This works regardless of transcription latency (unlike a
+            # grace-period sleep).
+            import time as _time
+            self.tts_ended_at = _time.time()
+            log.debug("[loop] tts_ended_at = %.3f", self.tts_ended_at)
         except asyncio.CancelledError:
             log.info("[loop] task cancelled (barge-in)")
             raise

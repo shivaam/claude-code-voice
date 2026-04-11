@@ -187,5 +187,10 @@ class Transcriber:
         start = self._stream_clock
         end = start + duration
         self._stream_clock = end
-        log.debug("[transcribe] -> emitted: %r", combined)
-        return TranscribedSegment(text=combined, start=start, end=end)
+        log.debug("[transcribe] -> emitted: %r (captured_at=%.3f)", combined, chunk.captured_at)
+        return TranscribedSegment(
+            text=combined,
+            start=start,
+            end=end,
+            captured_at=chunk.captured_at,
+        )

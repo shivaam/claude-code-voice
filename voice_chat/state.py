@@ -36,8 +36,13 @@ class Event(Enum):
 class TranscribedSegment:
     """One chunk of transcribed speech emitted by the STT engine."""
     text: str
-    start: float  # seconds from stream start
+    start: float  # seconds from stream start (cumulative audio seconds)
     end: float
+    # Wall-clock time at which the audio was captured (propagated from the
+    # AudioChunk). The state machine uses this to drop echo segments whose
+    # audio was captured before TTS finished, regardless of transcription
+    # latency.
+    captured_at: float = 0.0
 
 
 def is_hallucination(text: str, min_words: int = 6, min_variety: float = 0.3) -> bool:
