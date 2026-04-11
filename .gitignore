@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Models (downloaded at runtime)
+models/
+*.onnx
+*.bin
+
+# Logs
+*.log
+voice-chat.log
+
+# OS
+.DS_Store
