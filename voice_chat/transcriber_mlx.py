@@ -57,7 +57,13 @@ class Transcriber:
     def _warm_model(self) -> None:
         """Run a dummy inference so the first real chunk isn't 1-2s slower
         than subsequent ones. For mlx-whisper this also triggers the initial
-        HuggingFace model download if the model isn't already cached."""
+        HuggingFace model download if the model isn't already cached.
+
+        Failures here are FATAL and propagate — the whole point of warmup is
+        to surface bad config (e.g. a nonexistent HF repo name) at startup
+        instead of silently 404ing on every chunk while the user stares at
+        'waiting for speech'.
+        """
         t0 = time.time()
         dummy = np.zeros(SAMPLE_RATE, dtype=np.float32)  # 1 second of silence
         try:
@@ -71,9 +77,23 @@ class Transcriber:
                 no_speech_threshold=0.95,
                 verbose=None,
             )
-            log.info("mlx-whisper warmup complete in %.2fs", time.time() - t0)
+            log.info(
+                "mlx-whisper warmup complete in %.2fs (model=%s)",
+                time.time() - t0,
+                self._model_repo,
+            )
         except Exception as e:
-            log.warning("mlx-whisper warmup failed (%s); continuing anyway", e)
+            log.error(
+                "mlx-whisper warmup FAILED for model %r: %s\n"
+                "Check ~/.config/voice-chat/config.toml [whisper] mlx_model. "
+                "Valid names have '-4bit' or '-8bit' suffix, e.g. "
+                "'mlx-community/whisper-medium.en-mlx-4bit'.",
+                self._model_repo,
+                e,
+            )
+            raise RuntimeError(
+                f"mlx-whisper cannot load model {self._model_repo!r}: {e}"
+            ) from e
 
     async def run(self) -> None:
         """Consume loop. Runs until cancelled."""
@@ -93,6 +113,7 @@ class Transcriber:
             )
 
         self._running = True
+        consecutive_failures = 0
         while self._running:
             chunk: AudioChunk = await self.chunk_queue.get()
             try:
@@ -101,8 +122,23 @@ class Transcriber:
                 )
                 if segment is not None and segment.text.strip():
                     await self.text_queue.put(segment)
+                consecutive_failures = 0
             except Exception as e:
-                log.warning("transcription failed: %s", e)
+                consecutive_failures += 1
+                log.warning(
+                    "transcription failed (%d consecutive): %s",
+                    consecutive_failures,
+                    e,
+                )
+                if consecutive_failures >= 3:
+                    log.error(
+                        "mlx-whisper has failed %d times in a row — stopping "
+                        "the transcriber to avoid a silent hang. Check the "
+                        "log for details and verify [whisper] mlx_model in "
+                        "your config.",
+                        consecutive_failures,
+                    )
+                    raise
                 continue
 
     def stop(self) -> None:

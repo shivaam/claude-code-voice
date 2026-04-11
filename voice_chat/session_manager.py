@@ -100,6 +100,53 @@ class SessionManager:
         sessions.sort(key=lambda s: s.mtime, reverse=True)
         return sessions[:limit]
 
+    def last_assistant_message(self, uuid: str) -> str | None:
+        """Return the text of the most recent assistant message in a session,
+        or None if the session has no assistant messages yet.
+
+        Used on startup to show the user what Claude said last, so resuming
+        into a conversation you left hours ago has context.
+        """
+        for info in self._iter_sessions():
+            if info.uuid != uuid:
+                continue
+            return self._read_last_assistant_message(info.path)
+        return None
+
+    def _read_last_assistant_message(self, jsonl: Path) -> str | None:
+        """Scan the JSONL from the end for the last 'assistant' entry
+        and extract its text content.
+
+        Handles both string-content and content-blocks formats. Skips
+        tool_use / tool_result blocks; returns only the narrative text.
+        """
+        try:
+            lines = jsonl.read_text(encoding="utf-8").splitlines()
+        except OSError as e:
+            log.warning("couldn't read %s: %s", jsonl, e)
+            return None
+        for line in reversed(lines):
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if obj.get("type") != "assistant":
+                continue
+            msg = obj.get("message", {})
+            content = msg.get("content")
+            if isinstance(content, str):
+                return content.strip() or None
+            if isinstance(content, list):
+                parts: list[str] = []
+                for block in content:
+                    if isinstance(block, dict) and block.get("type") == "text":
+                        txt = str(block.get("text", "")).strip()
+                        if txt:
+                            parts.append(txt)
+                if parts:
+                    return "\n".join(parts)
+        return None
+
     # -------- internals --------
 
     def _looks_like_uuid(self, s: str) -> bool:

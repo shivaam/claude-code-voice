@@ -22,7 +22,7 @@ model = "large-v3"
 device = "auto"
 language = "en"
 backend = "faster-whisper"
-mlx_model = "mlx-community/whisper-medium.en-mlx-q4"
+mlx_model = "mlx-community/whisper-medium.en-mlx-4bit"
 
 [vad]
 aggressiveness = 2
@@ -68,7 +68,12 @@ class WhisperCfg:
     device: str = "auto"
     language: str = "en"
     backend: str = "faster-whisper"  # "faster-whisper" | "mlx"
-    mlx_model: str = "mlx-community/whisper-medium.en-mlx-q4"
+    # Real mlx-community repo naming: use "-4bit" or "-8bit" suffix for
+    # quantized models. "-q4" is NOT a valid suffix (the previous default
+    # 404'd on every inference call, corrupting the whole loop).
+    # Known good: whisper-{tiny,base,small,medium,large}{.en}-mlx,
+    #             whisper-*.en-mlx-4bit, whisper-*.en-mlx-8bit.
+    mlx_model: str = "mlx-community/whisper-medium.en-mlx-4bit"
 
 
 @dataclass

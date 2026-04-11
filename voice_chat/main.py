@@ -386,6 +386,20 @@ async def async_main() -> int:
 
     ui.start()
     print(f"voice-chat ready. Resuming session {session_id[:8]}…", file=sys.stderr)
+
+    # Show Claude's last message so the user has context for what was said
+    # last (useful when resuming a conversation from hours/days ago).
+    last_msg = session_mgr.last_assistant_message(session_id)
+    if last_msg:
+        parsed_last = parse_response(last_msg)
+        for cb in parsed_last.code_blocks:
+            ui.show_code_block(cb.language, cb.code)
+        # Trim very long previous turns to ~500 chars for the header view
+        display = parsed_last.narration
+        if len(display) > 500:
+            display = display[:500].rstrip() + " …"
+        ui.commit_claude_turn(display)
+
     audio_capture.start()
     trans_task = asyncio.create_task(transcriber.run())
     driver_task = asyncio.create_task(loop_driver.run())
