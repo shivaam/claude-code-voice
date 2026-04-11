@@ -104,6 +104,7 @@ class ConversationLoop:
         tts_player: TtsPlayer,
         text_queue: asyncio.Queue,
         cpu_pool: ThreadPoolExecutor,
+        audio_capture: "AudioCapture | None" = None,
     ) -> None:
         self.ui = ui
         self.kw = keyword_watcher
@@ -111,6 +112,7 @@ class ConversationLoop:
         self.tts = tts_player
         self.text_queue = text_queue
         self.cpu_pool = cpu_pool
+        self.audio_capture = audio_capture
         self.conv = ConversationState(session_id=claude_runner.session_id)
 
     async def run(self) -> None:
@@ -198,6 +200,11 @@ class ConversationLoop:
         self.conv.state = State.SPEAKING
         self.ui.set_state(State.SPEAKING)
 
+        # Mute mic during TTS playback so Claude's voice isn't picked up and
+        # re-transcribed as user input (audio feedback loop).
+        if self.audio_capture is not None:
+            self.audio_capture.mute()
+
         tts_task = asyncio.create_task(self.tts.speak(parsed.narration))
         self.conv.tts_task = tts_task
 
@@ -206,6 +213,14 @@ class ConversationLoop:
         except asyncio.CancelledError:
             log.info("tts cancelled (barge-in)")
         finally:
+            if self.audio_capture is not None:
+                self.audio_capture.unmute()
+            # Drain any stray segments that snuck in before the mute took effect
+            while not self.text_queue.empty():
+                try:
+                    self.text_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
             self.conv.tts_task = None
             self.conv.state = State.IDLE
             self.ui.set_state(State.IDLE)
@@ -285,6 +300,7 @@ async def async_main() -> int:
         tts_player=tts_player,
         text_queue=text_q,
         cpu_pool=cpu_pool,
+        audio_capture=audio_capture,
     )
 
     ui.start()

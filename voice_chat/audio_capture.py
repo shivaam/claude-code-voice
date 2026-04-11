@@ -48,6 +48,7 @@ class AudioCapture:
         self._voiced_frames: list[np.ndarray] = []
         self._silence_frames: int = 0
         self._in_speech: bool = False
+        self._muted: bool = False  # when True, callback discards all audio
 
         # Silence frame count needed to end a segment
         frame_ms = (FRAME_SAMPLES / SAMPLE_RATE) * 1000
@@ -87,9 +88,25 @@ class AudioCapture:
                 log.debug("error stopping input stream: %s", e)
             self._stream = None
 
+    def mute(self) -> None:
+        """Temporarily discard all incoming audio (used during TTS playback
+        to prevent Claude's own voice from being captured and re-transcribed)."""
+        self._muted = True
+        # Drop any in-flight speech state so unmute starts clean
+        self._voiced_frames = []
+        self._silence_frames = 0
+        self._in_speech = False
+        log.debug("[audio] muted")
+
+    def unmute(self) -> None:
+        self._muted = False
+        log.debug("[audio] unmuted")
+
     def _callback(self, indata, frames, time_info, status):
         if status:
             log.debug("sounddevice status: %s", status)
+        if self._muted:
+            return
         # indata is int16 shape (frames, 1)
         frame = indata[:, 0].copy()
         # Run VAD; since this is the PortAudio thread, keep it fast.
