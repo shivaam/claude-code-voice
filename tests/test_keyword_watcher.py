@@ -92,9 +92,37 @@ def test_fuzzy_boundary_zero_edits():
     assert kw.check([seg("tyger go")]) is None
 
 
-def test_interrupt_higher_priority_than_commit():
-    # If both would match, interrupt wins (semantic urgency)
+def test_best_match_wins_when_both_fuzzy_match():
+    """Regression: the original bug where 'tiger go' (commit, distance 0)
+    lost to 'tiger stop' (interrupt, distance 3) because interrupt was
+    checked first. Fix: pick the phrase with the smaller distance."""
+    kw = KeywordWatcher(commit="tiger go", interrupt="tiger stop", max_edits=5)
+    # User said "tiger go" — should fire COMMIT (distance 0), not INTERRUPT (distance 3)
+    hit = kw.check([seg("tiger go")])
+    assert hit is not None
+    assert hit.kind == KeywordKind.COMMIT
+
+
+def test_interrupt_wins_when_it_is_closer():
+    kw = KeywordWatcher(commit="tiger go", interrupt="tiger stop", max_edits=5)
+    # User said "tiger stop" — should fire INTERRUPT (distance 0)
+    hit = kw.check([seg("please tiger stop")])
+    assert hit is not None
+    assert hit.kind == KeywordKind.INTERRUPT
+
+
+def test_commit_wins_on_tie():
+    # Degenerate case: both phrases identical. Commit wins on tie for safety.
     kw = KeywordWatcher(commit="tiger go", interrupt="tiger go", max_edits=2)
     hit = kw.check([seg("tiger go")])
     assert hit is not None
+    assert hit.kind == KeywordKind.COMMIT
+
+
+def test_single_word_trigger():
+    # User wants single-word triggers like "happy"
+    kw = KeywordWatcher(commit="tiger go", interrupt="happy", max_edits=2)
+    hit = kw.check([seg("I am so tired happy")])
+    assert hit is not None
     assert hit.kind == KeywordKind.INTERRUPT
+    assert hit.matched_words == 1

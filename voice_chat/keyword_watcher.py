@@ -49,65 +49,61 @@ class KeywordWatcher:
         self._interrupt_words = self.interrupt.split()
 
     def check(self, buffer: list[TranscribedSegment]) -> KeywordHit | None:
-        """Return a KeywordHit if the tail of the buffer matches either phrase.
+        """Return the BEST matching KeywordHit at the tail of the buffer.
 
-        Checks the interrupt phrase first (it's semantically more urgent).
+        When multiple keywords fuzzy-match within max_edits, returns the one
+        with the smaller Levenshtein distance. On ties, COMMIT wins (it is
+        the more common case; INTERRUPT should require clear intent).
         """
         raw = " ".join(s.text for s in buffer)
         tail_text = _normalize(raw)
         if not tail_text:
-            log.info("[keyword] check: empty buffer")
+            log.debug("[keyword] check: empty buffer")
             return None
         tail_words = tail_text.split()
-        last_n_commit = " ".join(tail_words[-len(self._commit_words):]) if len(tail_words) >= len(self._commit_words) else None
-        last_n_interrupt = " ".join(tail_words[-len(self._interrupt_words):]) if len(tail_words) >= len(self._interrupt_words) else None
 
-        commit_dist = Levenshtein.distance(last_n_commit, self.commit) if last_n_commit else -1
-        interrupt_dist = Levenshtein.distance(last_n_interrupt, self.interrupt) if last_n_interrupt else -1
+        commit = self._fuzzy_match(tail_words, self._commit_words, self.commit)
+        interrupt = self._fuzzy_match(tail_words, self._interrupt_words, self.interrupt)
 
-        log.info(
-            "[keyword] check: raw=%r norm_tail=%r n_words=%d commit_tail=%r dist_to_commit=%d/%d interrupt_tail=%r dist_to_interrupt=%d/%d",
-            raw[-120:],
+        log.debug(
+            "[keyword] check: tail=%r commit=%s interrupt=%s (max_edits=%d)",
             tail_text[-120:],
-            len(tail_words),
-            last_n_commit,
-            commit_dist,
-            self.max_edits,
-            last_n_interrupt,
-            interrupt_dist,
+            commit,
+            interrupt,
             self.max_edits,
         )
 
-        # Check interrupt first (higher priority)
-        hit = self._match_at_tail(tail_words, self._interrupt_words)
-        if hit is not None:
-            log.info("[keyword] -> INTERRUPT hit (matched_words=%d)", hit)
-            return KeywordHit(
-                kind=KeywordKind.INTERRUPT,
-                phrase=self.interrupt,
-                matched_words=hit,
-            )
+        # Pick the best match: lower distance wins; on tie, prefer COMMIT.
+        best: tuple[int, KeywordKind, str, int] | None = None
+        if commit is not None:
+            d, n = commit
+            best = (d, KeywordKind.COMMIT, self.commit, n)
+        if interrupt is not None:
+            d, n = interrupt
+            if best is None or d < best[0]:
+                best = (d, KeywordKind.INTERRUPT, self.interrupt, n)
 
-        hit = self._match_at_tail(tail_words, self._commit_words)
-        if hit is not None:
-            log.info("[keyword] -> COMMIT hit (matched_words=%d)", hit)
-            return KeywordHit(
-                kind=KeywordKind.COMMIT,
-                phrase=self.commit,
-                matched_words=hit,
-            )
+        if best is None:
+            log.debug("[keyword] -> no match")
+            return None
 
-        log.info("[keyword] -> no match")
-        return None
+        dist, kind, phrase, matched = best
+        log.debug(
+            "[keyword] -> %s hit (distance=%d, matched_words=%d)",
+            kind.name,
+            dist,
+            matched,
+        )
+        return KeywordHit(kind=kind, phrase=phrase, matched_words=matched)
 
-    def _match_at_tail(
-        self, tail_words: list[str], phrase_words: list[str]
-    ) -> int | None:
-        """Check if the last len(phrase_words) words of tail match the phrase.
-
-        Returns the number of tail words consumed if matched, else None.
-        Uses Levenshtein distance on the joined string form.
-        """
+    def _fuzzy_match(
+        self,
+        tail_words: list[str],
+        phrase_words: list[str],
+        phrase_str: str,
+    ) -> tuple[int, int] | None:
+        """Return (distance, n_matched_words) if the phrase fuzzy-matches
+        the tail within max_edits, else None."""
         n = len(phrase_words)
         if len(tail_words) < n:
             return None
@@ -115,8 +111,15 @@ class KeywordWatcher:
         target = " ".join(phrase_words)
         distance = Levenshtein.distance(candidate, target)
         if distance <= self.max_edits:
-            return n
+            return (distance, n)
         return None
+
+    def _match_at_tail(
+        self, tail_words: list[str], phrase_words: list[str]
+    ) -> int | None:
+        """Legacy helper kept for backwards compatibility with tests."""
+        result = self._fuzzy_match(tail_words, phrase_words, "")
+        return result[1] if result is not None else None
 
     def strip_phrase(
         self, buffer: list[TranscribedSegment], hit: KeywordHit
