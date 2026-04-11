@@ -40,6 +40,36 @@ class TranscribedSegment:
     end: float
 
 
+def is_hallucination(text: str, min_words: int = 6, min_variety: float = 0.3) -> bool:
+    """Heuristic: classify a Whisper output as hallucination.
+
+    Whisper's well-known failure mode on quiet/ambiguous audio is to emit
+    a long string of the same filler word (``you you you ...``, ``. . .``,
+    ``Thank you. Thank you.``). We detect this as "many words with very
+    low unique-word ratio".
+
+    Args:
+        text: the transcribed text
+        min_words: only apply the check if there are at least this many words
+            (short utterances are never classified as hallucination because
+            they may be legitimate single-word interjections)
+        min_variety: minimum acceptable ratio of unique words to total words;
+            below this we flag as hallucination
+
+    Returns:
+        True if text looks like a hallucination.
+    """
+    # Normalize: lowercase, keep only alphanumerics and spaces
+    import re as _re
+    cleaned = _re.sub(r"[^a-z0-9\s]", " ", text.lower())
+    words = cleaned.split()
+    if len(words) < min_words:
+        return False
+    unique = len(set(words))
+    variety = unique / len(words)
+    return variety < min_variety
+
+
 @dataclass
 class ConversationState:
     """Shared mutable state for the conversation loop.

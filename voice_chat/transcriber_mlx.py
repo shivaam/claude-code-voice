@@ -20,7 +20,7 @@ import numpy as np
 
 from voice_chat.audio_capture import AudioChunk, SAMPLE_RATE
 from voice_chat.config import WhisperCfg
-from voice_chat.state import TranscribedSegment
+from voice_chat.state import TranscribedSegment, is_hallucination
 
 log = logging.getLogger(__name__)
 
@@ -197,6 +197,10 @@ class Transcriber:
         combined = (result.get("text") or "").strip()
         if not combined:
             log.debug("[transcribe] -> empty, returning None")
+            return None
+
+        if is_hallucination(combined):
+            log.debug("[transcribe] -> hallucination filtered: %r", combined[:80])
             return None
 
         start = self._stream_clock

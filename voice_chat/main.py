@@ -293,6 +293,25 @@ class ConversationLoop:
 
             await self.tts.speak(parsed.narration)
             log.debug("[loop] TTS finished normally")
+
+            # ECHO DRAIN: audio captured during SPEAKING is transcribed with
+            # ~1s of latency on the thread pool. If we flip to IDLE right
+            # when TTS ends, those in-flight transcriptions arrive on the
+            # queue during IDLE and get appended to the user's next turn —
+            # contaminating it with a word-for-word echo of Claude's reply.
+            #
+            # Hold state as SPEAKING for a grace period so the main loop
+            # keeps dropping arriving segments, then drain the queue.
+            await asyncio.sleep(1.0)
+            drained = 0
+            while not self.text_queue.empty():
+                try:
+                    self.text_queue.get_nowait()
+                    drained += 1
+                except asyncio.QueueEmpty:
+                    break
+            if drained:
+                log.debug("[loop] drained %d echo segments after SPEAKING", drained)
         except asyncio.CancelledError:
             log.info("[loop] task cancelled (barge-in)")
             raise
