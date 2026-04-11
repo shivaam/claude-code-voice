@@ -17,6 +17,7 @@ from pathlib import Path
 from voice_chat import __version__
 from voice_chat.audio_capture import AudioCapture
 from voice_chat.claude_runner import (
+    ClaudeContextTooLong,
     ClaudeError,
     ClaudeResponse,
     ClaudeRunner,
@@ -285,6 +286,12 @@ class ConversationLoop:
                 log.error("claude timeout: %s", e)
                 self.ui.show_error("Claude timed out. Try again.")
                 return
+            except ClaudeContextTooLong as e:
+                log.error("claude context too long: %s", e)
+                # Surface the full multi-line recovery instructions — this
+                # is a "session is done, you need to take action" message.
+                self.ui.show_error(str(e))
+                return
             except ClaudeError as e:
                 log.error("claude error: %s", e)
                 self.ui.show_error(str(e)[:300])
@@ -396,6 +403,7 @@ async def async_main() -> int:
         system_prompt=system_prompt,
         timeout_seconds=cfg.claude.timeout_seconds,
         cwd=session_cwd,
+        append_prompt_mode=cfg.claude.append_system_prompt_mode,
     )
     tts_player = TtsPlayer(cfg=cfg.tts, cpu_pool=cpu_pool)
     TranscriberImpl = _select_transcriber_cls(cfg.whisper.backend)

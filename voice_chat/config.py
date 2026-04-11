@@ -37,6 +37,17 @@ speed = 1.0
 [claude]
 model = "opus"
 append_system_prompt_file = "prompts/voice_mode.txt"
+# When to inject the voice-mode system prompt append:
+#   "always"     — pass --append-system-prompt on every turn. Simple but
+#                  can constrain deeper models (like Opus) by re-instructing
+#                  them to "not lecture" on every single response.
+#   "first_turn" — pass only on the first turn of this voice-chat launch,
+#                  then rely on the session history (prior assistant turns
+#                  already in voice format) to keep Claude in style.
+#                  RECOMMENDED DEFAULT.
+#   "never"      — never pass it. Appropriate if the session already has
+#                  several turns in voice format so the pattern is set.
+append_system_prompt_mode = "first_turn"
 timeout_seconds = 120
 fork_on_start = false
 
@@ -92,8 +103,10 @@ class TtsCfg:
 
 @dataclass
 class ClaudeCfg:
-    model: str = "sonnet"
+    model: str = "opus"
     append_system_prompt_file: str = "prompts/voice_mode.txt"
+    # "always" | "first_turn" | "never" — see DEFAULT_CONFIG_TOML comment
+    append_system_prompt_mode: str = "first_turn"
     timeout_seconds: int = 120
     fork_on_start: bool = False
 
