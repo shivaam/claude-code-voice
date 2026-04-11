@@ -38,6 +38,31 @@ from voice_chat.ui import UI
 log = logging.getLogger(__name__)
 
 
+def _select_transcriber_cls(backend: str):
+    """Return the Transcriber class to instantiate, based on config.
+
+    ``backend="mlx"`` uses the Apple Silicon GPU / Neural Engine via
+    mlx-whisper (optional dep: ``pip install 'voice-chat[mlx]'``). Any
+    other value, or a failed mlx-whisper import, falls back to the
+    default faster-whisper implementation so voice-chat still works.
+    """
+    if backend == "mlx":
+        try:
+            from voice_chat.transcriber_mlx import Transcriber as MlxTranscriber
+            log.info("[transcribe] using mlx-whisper backend (Apple GPU)")
+            return MlxTranscriber
+        except ImportError as e:
+            log.error(
+                "[transcribe] backend=mlx requested but mlx-whisper not "
+                "installed (%s); falling back to faster-whisper. Install "
+                "with: pip install 'voice-chat[mlx]'",
+                e,
+            )
+            return Transcriber
+    log.info("[transcribe] using faster-whisper backend (CPU)")
+    return Transcriber
+
+
 def setup_logging(cfg: Config, verbose: bool) -> None:
     level = logging.DEBUG if verbose else getattr(
         logging, cfg.logging.level.upper(), logging.INFO
@@ -340,7 +365,8 @@ async def async_main() -> int:
         cwd=session_cwd,
     )
     tts_player = TtsPlayer(cfg=cfg.tts, cpu_pool=cpu_pool)
-    transcriber = Transcriber(
+    TranscriberImpl = _select_transcriber_cls(cfg.whisper.backend)
+    transcriber = TranscriberImpl(
         cfg=cfg.whisper,
         chunk_queue=audio_q,
         text_queue=text_q,

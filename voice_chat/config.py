@@ -21,6 +21,8 @@ fuzzy_max_edits = 2
 model = "large-v3"
 device = "auto"
 language = "en"
+backend = "faster-whisper"
+mlx_model = "mlx-community/whisper-medium.en-mlx-q4"
 
 [vad]
 aggressiveness = 2
@@ -65,6 +67,8 @@ class WhisperCfg:
     model: str = "large-v3"
     device: str = "auto"
     language: str = "en"
+    backend: str = "faster-whisper"  # "faster-whisper" | "mlx"
+    mlx_model: str = "mlx-community/whisper-medium.en-mlx-q4"
 
 
 @dataclass
