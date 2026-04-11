@@ -122,17 +122,38 @@ class ConversationLoop:
         log.debug("[loop] ConversationLoop started, state=IDLE")
         while True:
             seg: TranscribedSegment = await self.text_queue.get()
-            log.debug("[loop] received segment: %r (state=%s)", seg.text, self.conv.state.name)
+            log.debug(
+                "[loop] received segment: %r (state=%s)",
+                seg.text,
+                self.conv.state.name,
+            )
             async with self.conv.lock:
-                # Any arriving segment means user is speaking
-                if self.conv.state == State.IDLE:
+                state = self.conv.state
+
+                # During SPEAKING or SENDING, we're receiving echoes of Claude's
+                # own TTS (captured by the mic). We drop everything EXCEPT an
+                # interrupt-keyword match, which fires barge-in.
+                if state in (State.SPEAKING, State.SENDING):
+                    if self.kw.check_interrupt_anywhere(seg):
+                        log.debug("[loop] interrupt detected during %s", state.name)
+                        await self._barge_in()
+                    else:
+                        log.debug("[loop] dropped segment during %s (echo)", state.name)
+                    continue
+
+                # IDLE or LISTENING: normal path
+                if state == State.IDLE:
                     self.conv.state = State.LISTENING
                     self.ui.set_state(State.LISTENING)
                     log.debug("[loop] state transition IDLE -> LISTENING")
 
                 self.conv.transcript_buffer.append(seg)
                 buf_text = " ".join(s.text for s in self.conv.transcript_buffer)
-                log.debug("[loop] buffer now (%d segs): %r", len(self.conv.transcript_buffer), buf_text)
+                log.debug(
+                    "[loop] buffer now (%d segs): %r",
+                    len(self.conv.transcript_buffer),
+                    buf_text,
+                )
                 self._render_user_draft()
 
                 hit = self.kw.check(self.conv.transcript_buffer)
@@ -140,11 +161,34 @@ class ConversationLoop:
                     continue
 
                 if hit.kind == KeywordKind.INTERRUPT:
-                    log.debug("[loop] handling INTERRUPT")
-                    await self._handle_interrupt(hit)
+                    # INTERRUPT keyword in LISTENING state is a no-op (nothing
+                    # to interrupt). Strip it and keep listening.
+                    log.debug("[loop] INTERRUPT in LISTENING (no-op)")
+                    self.conv.transcript_buffer = self.kw.strip_phrase(
+                        self.conv.transcript_buffer, hit
+                    )
+                    self._render_user_draft()
                 elif hit.kind == KeywordKind.COMMIT:
                     log.debug("[loop] handling COMMIT")
                     await self._handle_commit(hit)
+
+    async def _barge_in(self) -> None:
+        """Cancel in-flight TTS task, reset to LISTENING for the user's new turn."""
+        if self.conv.tts_task and not self.conv.tts_task.done():
+            log.debug("[loop] cancelling tts_task")
+            self.conv.tts_task.cancel()
+        # Don't wait for it to finish — fire-and-forget. Its finally block
+        # handles state cleanup.
+        self.conv.state = State.LISTENING
+        self.ui.set_state(State.LISTENING)
+        self.conv.transcript_buffer = []
+        # Drain any queued segments so the new turn starts clean
+        while not self.text_queue.empty():
+            try:
+                self.text_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+        self._render_user_draft()
 
     def _render_user_draft(self) -> None:
         joined = " ".join(s.text for s in self.conv.transcript_buffer).strip()
@@ -154,7 +198,11 @@ class ConversationLoop:
         # Strip trigger words from buffer
         cleaned = self.kw.strip_phrase(self.conv.transcript_buffer, hit)
         user_text = " ".join(s.text for s in cleaned).strip()
-        log.debug("[loop] committing turn: %r (stripped %d trigger words)", user_text, hit.matched_words)
+        log.debug(
+            "[loop] committing turn: %r (stripped %d trigger words)",
+            user_text,
+            hit.matched_words,
+        )
         self.conv.transcript_buffer = []
         self.ui.commit_user_turn(user_text)
 
@@ -168,73 +216,71 @@ class ConversationLoop:
         self.ui.set_state(State.SENDING)
         log.debug("[loop] state transition LISTENING -> SENDING, calling claude...")
 
+        # Fire the claude+TTS pipeline as a background task. The main loop
+        # continues consuming segments so barge-in works. State transitions
+        # and error handling live inside _run_claude_and_tts.
+        task = asyncio.create_task(self._run_claude_and_tts(user_text))
+        self.conv.tts_task = task
+        # DO NOT await. Return to main loop immediately.
+
+    async def _run_claude_and_tts(self, user_text: str) -> None:
+        """Background task: send to claude, parse response, play TTS.
+
+        Handles cancellation (barge-in), errors, and state cleanup. Must
+        leave state in IDLE when it exits normally.
+        """
         try:
-            response: ClaudeResponse = await self.claude.send(user_text)
-            log.debug("[loop] claude returned: %d chars", len(response.text))
-        except ClaudeTimeout as e:
-            log.error("claude timeout: %s", e)
-            self.ui.show_error("Claude timed out. Try again.")
-            self.conv.state = State.IDLE
-            self.ui.set_state(State.IDLE)
-            return
-        except ClaudeError as e:
-            log.error("claude error: %s", e)
-            self.ui.show_error(str(e)[:300])
-            self.conv.state = State.IDLE
-            self.ui.set_state(State.IDLE)
-            return
+            try:
+                response: ClaudeResponse = await self.claude.send(user_text)
+                log.debug("[loop] claude returned: %d chars", len(response.text))
+            except ClaudeTimeout as e:
+                log.error("claude timeout: %s", e)
+                self.ui.show_error("Claude timed out. Try again.")
+                return
+            except ClaudeError as e:
+                log.error("claude error: %s", e)
+                self.ui.show_error(str(e)[:300])
+                return
 
-        # Update session ID in case it changed (fork)
-        if response.session_id != self.conv.session_id:
-            self.conv.session_id = response.session_id
-            self.claude.session_id = response.session_id
+            # Update session ID in case it changed (fork)
+            if response.session_id != self.conv.session_id:
+                self.conv.session_id = response.session_id
+                self.claude.session_id = response.session_id
 
-        parsed = parse_response(response.text)
+            parsed = parse_response(response.text)
 
-        # Show code blocks on screen first
-        for cb in parsed.code_blocks:
-            self.ui.show_code_block(cb.language, cb.code)
+            # Show code blocks on screen first
+            for cb in parsed.code_blocks:
+                self.ui.show_code_block(cb.language, cb.code)
 
-        self.ui.commit_claude_turn(parsed.narration)
+            self.ui.commit_claude_turn(parsed.narration)
 
-        self.conv.state = State.SPEAKING
-        self.ui.set_state(State.SPEAKING)
+            # Only transition to SPEAKING if we haven't already been barged out.
+            # _barge_in may have set state to LISTENING while we were awaiting.
+            if self.conv.state != State.SENDING:
+                log.debug("[loop] skipping TTS; state changed during SEND: %s",
+                          self.conv.state.name)
+                return
 
-        # Mute mic during TTS playback so Claude's voice isn't picked up and
-        # re-transcribed as user input (audio feedback loop).
-        if self.audio_capture is not None:
-            self.audio_capture.mute()
+            self.conv.state = State.SPEAKING
+            self.ui.set_state(State.SPEAKING)
+            log.debug("[loop] state transition SENDING -> SPEAKING")
 
-        tts_task = asyncio.create_task(self.tts.speak(parsed.narration))
-        self.conv.tts_task = tts_task
-
-        try:
-            await tts_task
+            await self.tts.speak(parsed.narration)
+            log.debug("[loop] TTS finished normally")
         except asyncio.CancelledError:
-            log.info("tts cancelled (barge-in)")
+            log.info("[loop] task cancelled (barge-in)")
+            raise
         finally:
-            if self.audio_capture is not None:
-                self.audio_capture.unmute()
-            # Drain any stray segments that snuck in before the mute took effect
-            while not self.text_queue.empty():
-                try:
-                    self.text_queue.get_nowait()
-                except asyncio.QueueEmpty:
-                    break
-            self.conv.tts_task = None
-            self.conv.state = State.IDLE
-            self.ui.set_state(State.IDLE)
-            self.ui.clear_error()
-
-    async def _handle_interrupt(self, hit: KeywordHit) -> None:
-        # Strip the interrupt phrase from the buffer and cancel TTS
-        cleaned = self.kw.strip_phrase(self.conv.transcript_buffer, hit)
-        self.conv.transcript_buffer = cleaned  # keep speech said before "tiger stop"
-        if self.conv.tts_task and not self.conv.tts_task.done():
-            self.conv.tts_task.cancel()
-        self.conv.state = State.LISTENING
-        self.ui.set_state(State.LISTENING)
-        self._render_user_draft()
+            # Only reset to IDLE if _barge_in didn't already move us to LISTENING.
+            if self.conv.state in (State.SENDING, State.SPEAKING):
+                self.conv.state = State.IDLE
+                self.ui.set_state(State.IDLE)
+                self.ui.clear_error()
+                log.debug("[loop] task cleanup: state -> IDLE")
+            # Clear the task handle only if it's still us
+            if self.conv.tts_task is asyncio.current_task():
+                self.conv.tts_task = None
 
 
 async def async_main() -> int:
@@ -258,11 +304,19 @@ async def async_main() -> int:
         return 0
 
     try:
-        session_id = session_mgr.resolve(args.session_arg)
+        resolved = session_mgr.resolve_full(args.session_arg)
     except SessionNotFound as e:
         print(f"error: {e}", file=sys.stderr)
         print("\nTry: voice-chat --list", file=sys.stderr)
         return 1
+
+    session_id = resolved.uuid
+    session_cwd = resolved.cwd or None
+    if session_cwd:
+        print(
+            f"(session's original cwd: {session_cwd})",
+            file=sys.stderr,
+        )
 
     system_prompt = read_system_prompt(cfg.claude.append_system_prompt_file)
 
@@ -283,6 +337,7 @@ async def async_main() -> int:
         model=cfg.claude.model,
         system_prompt=system_prompt,
         timeout_seconds=cfg.claude.timeout_seconds,
+        cwd=session_cwd,
     )
     tts_player = TtsPlayer(cfg=cfg.tts, cpu_pool=cpu_pool)
     transcriber = Transcriber(

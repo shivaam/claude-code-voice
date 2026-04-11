@@ -114,6 +114,30 @@ class KeywordWatcher:
             return (distance, n)
         return None
 
+    def check_interrupt_anywhere(self, segment: TranscribedSegment) -> bool:
+        """Scan the segment for the interrupt phrase anywhere (not just tail).
+
+        Used during SPEAKING state to detect barge-in: the user may say
+        'happy' (or the interrupt keyword) at the start of their new utterance,
+        not the end.
+        """
+        text = _normalize(segment.text)
+        words = text.split()
+        n = len(self._interrupt_words)
+        if len(words) < n:
+            return False
+        target = " ".join(self._interrupt_words)
+        for i in range(len(words) - n + 1):
+            candidate = " ".join(words[i : i + n])
+            if Levenshtein.distance(candidate, target) <= self.max_edits:
+                log.debug(
+                    "[keyword] interrupt found at word-pos %d in segment %r",
+                    i,
+                    segment.text,
+                )
+                return True
+        return False
+
     def _match_at_tail(
         self, tail_words: list[str], phrase_words: list[str]
     ) -> int | None:

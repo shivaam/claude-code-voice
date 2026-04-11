@@ -25,6 +25,15 @@ class SessionInfo:
     mtime: float
     preview: str
     project_dir: str  # e.g. "-Users-me-workspace-airflow"
+    cwd: str = ""     # the working directory the session was created from
+
+
+@dataclass
+class ResolvedSession:
+    """Everything needed to resume a session: UUID and the working directory
+    that `claude --resume` must be invoked from (sessions are scoped to cwd)."""
+    uuid: str
+    cwd: str
 
 
 class SessionManager:
@@ -41,7 +50,17 @@ class SessionManager:
     # -------- public API --------
 
     def resolve(self, arg: Optional[str]) -> str:
-        """Given a CLI arg, return a session UUID to resume.
+        """Legacy: return just the UUID. Prefer resolve_full() for new code."""
+        return self.resolve_full(arg).uuid
+
+    def resolve_full(self, arg: Optional[str]) -> ResolvedSession:
+        """Given a CLI arg, return the session UUID AND the cwd to run
+        `claude --resume` from.
+
+        Claude Code scopes sessions by project, where project is derived from
+        the cwd at session creation time. To resume a session, the `claude`
+        subprocess must be run with that same cwd. We read the cwd from the
+        first message in the JSONL file (Claude Code writes it there).
 
         Args:
             arg: None (use pointer file), a UUID-like string (direct lookup),
@@ -51,7 +70,8 @@ class SessionManager:
             SessionNotFound: if no matching session exists.
         """
         if arg is None:
-            return self._resolve_from_pointer()
+            uuid = self._resolve_from_pointer()
+            return ResolvedSession(uuid=uuid, cwd=self._read_cwd_for_uuid(uuid))
 
         if self._looks_like_uuid(arg):
             uuid = self._find_uuid(arg)
@@ -60,7 +80,7 @@ class SessionManager:
                     f"No session with UUID {arg!r} found under {self.claude_projects_dir}"
                 )
             self._write_pointer(uuid)
-            return uuid
+            return ResolvedSession(uuid=uuid, cwd=self._read_cwd_for_uuid(uuid))
 
         # Treat as search term
         match = self._search_first_user_messages(arg)
@@ -69,7 +89,10 @@ class SessionManager:
                 f"No session matching search term {arg!r} found"
             )
         self._write_pointer(match.uuid)
-        return match.uuid
+        return ResolvedSession(
+            uuid=match.uuid,
+            cwd=self._read_cwd_for_uuid(match.uuid) or match.cwd or "",
+        )
 
     def list_recent(self, limit: int = 10) -> list[SessionInfo]:
         """Return the N most-recently-modified sessions, newest first."""
@@ -144,6 +167,50 @@ class SessionManager:
         except OSError as e:
             log.warning("couldn't read %s: %s", jsonl, e)
         return ""
+
+    def _read_cwd_for_uuid(self, uuid: str) -> str:
+        """Find the JSONL for this uuid and extract its 'cwd' field.
+
+        Claude Code writes 'cwd' on most message records. We scan from the top
+        and return the first one we find. Falls back to decoding the project
+        dir name if no cwd field exists in the file.
+        """
+        for info in self._iter_sessions():
+            if info.uuid != uuid:
+                continue
+            cwd = self._read_cwd_from_jsonl(info.path)
+            if cwd:
+                return cwd
+            # Fallback: decode the project dir name (best-effort)
+            return self._decode_project_dir(info.project_dir)
+        return ""
+
+    def _read_cwd_from_jsonl(self, jsonl: Path) -> str:
+        try:
+            with open(jsonl, "r", encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        obj = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if "cwd" in obj and isinstance(obj["cwd"], str):
+                        return obj["cwd"]
+        except OSError as e:
+            log.warning("couldn't read cwd from %s: %s", jsonl, e)
+        return ""
+
+    @staticmethod
+    def _decode_project_dir(encoded: str) -> str:
+        """Best-effort decode of a project dir name like
+        '-Users-me-workspace-airflow' -> '/Users/me/workspace/airflow'.
+
+        Ambiguous when directory names themselves contain dashes
+        (e.g. 'airflow-fork' becomes indistinguishable from 'airflow/fork').
+        Used only as fallback when the JSONL has no 'cwd' field.
+        """
+        if not encoded.startswith("-"):
+            return ""
+        return "/" + encoded[1:].replace("-", "/")
 
     def _resolve_from_pointer(self) -> str:
         if not self.pointer_path.exists():

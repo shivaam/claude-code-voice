@@ -42,12 +42,14 @@ class ClaudeRunner:
         system_prompt: str,
         timeout_seconds: int = 120,
         claude_bin: str = "claude",
+        cwd: str | None = None,
     ) -> None:
         self.session_id = session_id
         self.model = model
         self.system_prompt = system_prompt
         self.timeout_seconds = timeout_seconds
         self.claude_bin = claude_bin
+        self.cwd = cwd  # if set, spawn `claude` from this directory
 
     async def send(self, user_text: str) -> ClaudeResponse:
         """Send one user turn to Claude and return the parsed response.
@@ -69,12 +71,13 @@ class ClaudeRunner:
             "--append-system-prompt",
             self.system_prompt,
         ]
-        log.debug("spawning claude: %s ...", args[:4])
+        log.debug("spawning claude (cwd=%s): %s ...", self.cwd, args[:4])
 
         proc = await asyncio.create_subprocess_exec(
             *args,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            cwd=self.cwd,
         )
 
         try:
