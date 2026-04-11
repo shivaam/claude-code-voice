@@ -1,0 +1,166 @@
+"""Session UUID resolution.
+
+Resolves a CLI arg (search term or UUID) or a stored pointer into a
+Claude Code session UUID that `claude --resume` can load.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterator, Optional
+
+log = logging.getLogger(__name__)
+
+
+class SessionNotFound(Exception):
+    """Raised when no matching session UUID can be resolved."""
+
+
+@dataclass
+class SessionInfo:
+    uuid: str
+    path: Path
+    mtime: float
+    preview: str
+    project_dir: str  # e.g. "-Users-me-workspace-airflow"
+
+
+class SessionManager:
+    def __init__(
+        self,
+        pointer_path: Path,
+        claude_projects_dir: Path | None = None,
+    ) -> None:
+        self.pointer_path = pointer_path
+        if claude_projects_dir is None:
+            claude_projects_dir = Path("~/.claude/projects").expanduser()
+        self.claude_projects_dir = claude_projects_dir
+
+    # -------- public API --------
+
+    def resolve(self, arg: Optional[str]) -> str:
+        """Given a CLI arg, return a session UUID to resume.
+
+        Args:
+            arg: None (use pointer file), a UUID-like string (direct lookup),
+                 or a search term (match against first user messages).
+
+        Raises:
+            SessionNotFound: if no matching session exists.
+        """
+        if arg is None:
+            return self._resolve_from_pointer()
+
+        if self._looks_like_uuid(arg):
+            uuid = self._find_uuid(arg)
+            if uuid is None:
+                raise SessionNotFound(
+                    f"No session with UUID {arg!r} found under {self.claude_projects_dir}"
+                )
+            self._write_pointer(uuid)
+            return uuid
+
+        # Treat as search term
+        match = self._search_first_user_messages(arg)
+        if match is None:
+            raise SessionNotFound(
+                f"No session matching search term {arg!r} found"
+            )
+        self._write_pointer(match.uuid)
+        return match.uuid
+
+    def list_recent(self, limit: int = 10) -> list[SessionInfo]:
+        """Return the N most-recently-modified sessions, newest first."""
+        sessions = list(self._iter_sessions())
+        sessions.sort(key=lambda s: s.mtime, reverse=True)
+        return sessions[:limit]
+
+    # -------- internals --------
+
+    def _looks_like_uuid(self, s: str) -> bool:
+        """Heuristic: a UUID-like string has dashes and only alnum/dashes.
+
+        We accept any length because test UUIDs and real UUIDs differ.
+        Search terms typically contain spaces or other non-dash punctuation.
+        """
+        return "-" in s and all(c.isalnum() or c == "-" for c in s)
+
+    def _iter_sessions(self) -> Iterator[SessionInfo]:
+        if not self.claude_projects_dir.exists():
+            return
+        for project_dir in self.claude_projects_dir.iterdir():
+            if not project_dir.is_dir():
+                continue
+            for jsonl in project_dir.glob("*.jsonl"):
+                uuid = jsonl.stem
+                mtime = jsonl.stat().st_mtime
+                preview = self._read_first_user_message(jsonl)
+                yield SessionInfo(
+                    uuid=uuid,
+                    path=jsonl,
+                    mtime=mtime,
+                    preview=preview or "",
+                    project_dir=project_dir.name,
+                )
+
+    def _find_uuid(self, uuid: str) -> str | None:
+        for s in self._iter_sessions():
+            if s.uuid == uuid:
+                return uuid
+        return None
+
+    def _search_first_user_messages(self, term: str) -> SessionInfo | None:
+        term_lower = term.lower()
+        matches = [
+            s for s in self._iter_sessions()
+            if term_lower in s.preview.lower()
+        ]
+        matches.sort(key=lambda s: s.mtime, reverse=True)
+        return matches[0] if matches else None
+
+    def _read_first_user_message(self, jsonl: Path) -> str:
+        """Read the first line of type 'user' and extract its text content."""
+        try:
+            with open(jsonl, "r", encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        obj = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if obj.get("type") != "user":
+                        continue
+                    msg = obj.get("message", {})
+                    content = msg.get("content")
+                    if isinstance(content, str):
+                        return content[:200]
+                    if isinstance(content, list):
+                        # Anthropic content-blocks format
+                        for block in content:
+                            if isinstance(block, dict) and block.get("type") == "text":
+                                return str(block.get("text", ""))[:200]
+                    return ""
+        except OSError as e:
+            log.warning("couldn't read %s: %s", jsonl, e)
+        return ""
+
+    def _resolve_from_pointer(self) -> str:
+        if not self.pointer_path.exists():
+            raise SessionNotFound(
+                f"No session pointer at {self.pointer_path}. "
+                "Pass a session UUID or search term as argument, or run with --list."
+            )
+        uuid = self.pointer_path.read_text().strip()
+        if not uuid:
+            raise SessionNotFound(f"Pointer file {self.pointer_path} is empty.")
+        # Verify it still exists
+        if self._find_uuid(uuid) is None:
+            raise SessionNotFound(
+                f"Pointer file references UUID {uuid!r} which no longer exists."
+            )
+        return uuid
+
+    def _write_pointer(self, uuid: str) -> None:
+        self.pointer_path.parent.mkdir(parents=True, exist_ok=True)
+        self.pointer_path.write_text(uuid)
