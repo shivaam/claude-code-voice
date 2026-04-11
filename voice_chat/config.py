@@ -1,0 +1,172 @@
+"""Config loading. TOML file at ~/.config/voice-chat/config.toml merged over defaults."""
+from __future__ import annotations
+
+import logging
+import tomllib
+from dataclasses import dataclass, field, fields, is_dataclass
+from pathlib import Path
+from typing import Any
+
+log = logging.getLogger(__name__)
+
+
+DEFAULT_CONFIG_TOML = """\
+[triggers]
+commit = "tiger go"
+interrupt = "tiger stop"
+quit = "quit session"
+fuzzy_max_edits = 2
+
+[whisper]
+model = "large-v3"
+device = "auto"
+language = "en"
+
+[vad]
+aggressiveness = 2
+min_speech_ms = 250
+min_silence_ms = 500
+
+[tts]
+engine = "kokoro"
+voice = "af_bella"
+speed = 1.0
+
+[claude]
+model = "sonnet"
+append_system_prompt_file = "prompts/voice_mode.txt"
+timeout_seconds = 120
+fork_on_start = false
+
+[session]
+pointer_file = "~/.config/voice-chat/current_session"
+
+[ui]
+show_live_transcript = true
+show_state = true
+code_block_style = "terminal"
+
+[logging]
+level = "INFO"
+file = "~/.local/share/voice-chat/voice-chat.log"
+"""
+
+
+@dataclass
+class TriggersCfg:
+    commit: str = "tiger go"
+    interrupt: str = "tiger stop"
+    quit: str = "quit session"
+    fuzzy_max_edits: int = 2
+
+
+@dataclass
+class WhisperCfg:
+    model: str = "large-v3"
+    device: str = "auto"
+    language: str = "en"
+
+
+@dataclass
+class VadCfg:
+    aggressiveness: int = 2
+    min_speech_ms: int = 250
+    min_silence_ms: int = 500
+
+
+@dataclass
+class TtsCfg:
+    engine: str = "kokoro"
+    voice: str = "af_bella"
+    speed: float = 1.0
+
+
+@dataclass
+class ClaudeCfg:
+    model: str = "sonnet"
+    append_system_prompt_file: str = "prompts/voice_mode.txt"
+    timeout_seconds: int = 120
+    fork_on_start: bool = False
+
+
+@dataclass
+class SessionCfg:
+    pointer_file: str = "~/.config/voice-chat/current_session"
+
+
+@dataclass
+class UiCfg:
+    show_live_transcript: bool = True
+    show_state: bool = True
+    code_block_style: str = "terminal"
+
+
+@dataclass
+class LoggingCfg:
+    level: str = "INFO"
+    file: str = "~/.local/share/voice-chat/voice-chat.log"
+
+
+@dataclass
+class Config:
+    triggers: TriggersCfg = field(default_factory=TriggersCfg)
+    whisper: WhisperCfg = field(default_factory=WhisperCfg)
+    vad: VadCfg = field(default_factory=VadCfg)
+    tts: TtsCfg = field(default_factory=TtsCfg)
+    claude: ClaudeCfg = field(default_factory=ClaudeCfg)
+    session: SessionCfg = field(default_factory=SessionCfg)
+    ui: UiCfg = field(default_factory=UiCfg)
+    logging: LoggingCfg = field(default_factory=LoggingCfg)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "Config":
+        """Build a Config by merging a dict over defaults."""
+        cfg = cls()
+        for f in fields(cls):
+            section_data = data.get(f.name)
+            if not section_data:
+                continue
+            section_cls = type(getattr(cfg, f.name))
+            if is_dataclass(section_cls):
+                known_keys = {sf.name for sf in fields(section_cls)}
+                filtered = {k: v for k, v in section_data.items() if k in known_keys}
+                setattr(cfg, f.name, section_cls(**filtered))
+        return cfg
+
+
+def load_config(path: Path | None = None) -> Config:
+    """Load config from path, falling back to defaults on any error.
+
+    Args:
+        path: config file path. If None, uses ~/.config/voice-chat/config.toml.
+
+    Returns:
+        Config populated from file (merged over defaults), or pure defaults
+        on missing/malformed file.
+    """
+    if path is None:
+        path = Path("~/.config/voice-chat/config.toml").expanduser()
+
+    if not path.exists():
+        log.info("config file %s not found; using defaults", path)
+        return Config.from_dict(tomllib.loads(DEFAULT_CONFIG_TOML))
+
+    try:
+        with open(path, "rb") as f:
+            data = tomllib.load(f)
+    except tomllib.TOMLDecodeError as e:
+        log.warning("config file %s malformed (%s); using defaults", path, e)
+        return Config.from_dict(tomllib.loads(DEFAULT_CONFIG_TOML))
+    except OSError as e:
+        log.warning("config file %s unreadable (%s); using defaults", path, e)
+        return Config.from_dict(tomllib.loads(DEFAULT_CONFIG_TOML))
+
+    default_data = tomllib.loads(DEFAULT_CONFIG_TOML)
+    # Deep merge file over defaults
+    for section, section_data in data.items():
+        if section in default_data and isinstance(default_data[section], dict):
+            default_data[section].update(section_data)
+        else:
+            default_data[section] = section_data
+
+    return Config.from_dict(default_data)
