@@ -67,11 +67,13 @@ class Transcriber:
         t0 = time.time()
         dummy = np.zeros(SAMPLE_RATE, dtype=np.float32)  # 1 second of silence
         try:
+            # NOTE: do NOT pass beam_size — mlx-whisper raises
+            # 'Beam search decoder is not yet implemented' for any beam_size
+            # value including 1. Let it default to greedy.
             self._mlx_whisper.transcribe(
                 dummy,
                 path_or_hf_repo=self._model_repo,
                 language=self.cfg.language,
-                beam_size=1,
                 condition_on_previous_text=False,
                 without_timestamps=True,
                 no_speech_threshold=0.95,
@@ -157,11 +159,11 @@ class Transcriber:
             len(audio_f32),
         )
         t0 = time.time()
+        # NOTE: beam_size omitted — mlx-whisper doesn't implement it.
         result = self._mlx_whisper.transcribe(
             audio_f32,
             path_or_hf_repo=self._model_repo,
             language=self.cfg.language,
-            beam_size=1,
             condition_on_previous_text=False,
             no_speech_threshold=0.95,  # very permissive — only drop if >95% confident it's silence
             without_timestamps=True,
