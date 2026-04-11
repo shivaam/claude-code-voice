@@ -5,6 +5,7 @@ punctuation stripped) and a configurable Levenshtein distance tolerance.
 """
 from __future__ import annotations
 
+import logging
 import re
 import string
 from dataclasses import dataclass
@@ -13,6 +14,8 @@ from enum import Enum, auto
 from rapidfuzz.distance import Levenshtein
 
 from voice_chat.state import TranscribedSegment
+
+log = logging.getLogger(__name__)
 
 
 class KeywordKind(Enum):
@@ -50,14 +53,35 @@ class KeywordWatcher:
 
         Checks the interrupt phrase first (it's semantically more urgent).
         """
-        tail_text = _normalize(" ".join(s.text for s in buffer))
+        raw = " ".join(s.text for s in buffer)
+        tail_text = _normalize(raw)
         if not tail_text:
+            log.info("[keyword] check: empty buffer")
             return None
         tail_words = tail_text.split()
+        last_n_commit = " ".join(tail_words[-len(self._commit_words):]) if len(tail_words) >= len(self._commit_words) else None
+        last_n_interrupt = " ".join(tail_words[-len(self._interrupt_words):]) if len(tail_words) >= len(self._interrupt_words) else None
+
+        commit_dist = Levenshtein.distance(last_n_commit, self.commit) if last_n_commit else -1
+        interrupt_dist = Levenshtein.distance(last_n_interrupt, self.interrupt) if last_n_interrupt else -1
+
+        log.info(
+            "[keyword] check: raw=%r norm_tail=%r n_words=%d commit_tail=%r dist_to_commit=%d/%d interrupt_tail=%r dist_to_interrupt=%d/%d",
+            raw[-120:],
+            tail_text[-120:],
+            len(tail_words),
+            last_n_commit,
+            commit_dist,
+            self.max_edits,
+            last_n_interrupt,
+            interrupt_dist,
+            self.max_edits,
+        )
 
         # Check interrupt first (higher priority)
         hit = self._match_at_tail(tail_words, self._interrupt_words)
         if hit is not None:
+            log.info("[keyword] -> INTERRUPT hit (matched_words=%d)", hit)
             return KeywordHit(
                 kind=KeywordKind.INTERRUPT,
                 phrase=self.interrupt,
@@ -66,12 +90,14 @@ class KeywordWatcher:
 
         hit = self._match_at_tail(tail_words, self._commit_words)
         if hit is not None:
+            log.info("[keyword] -> COMMIT hit (matched_words=%d)", hit)
             return KeywordHit(
                 kind=KeywordKind.COMMIT,
                 phrase=self.commit,
                 matched_words=hit,
             )
 
+        log.info("[keyword] -> no match")
         return None
 
     def _match_at_tail(

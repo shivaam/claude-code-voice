@@ -61,7 +61,7 @@ class AudioCapture:
 
     def start(self) -> None:
         if self._vad is None:
-            log.info("loading silero-vad model")
+            log.debug("loading silero-vad model")
             self._load_vad()
 
         self._stream = sd.InputStream(
@@ -72,7 +72,7 @@ class AudioCapture:
             callback=self._callback,
         )
         self._stream.start()
-        log.info(
+        log.debug(
             "audio capture started (%d Hz, %d-sample frames)",
             SAMPLE_RATE,
             FRAME_SAMPLES,
@@ -106,8 +106,15 @@ class AudioCapture:
                 self._silence_frames += 1
                 if self._silence_frames >= self._silence_threshold_frames:
                     # End of a speech segment
-                    if len(self._voiced_frames) >= self._min_speech_frames:
+                    n_frames = len(self._voiced_frames)
+                    if n_frames >= self._min_speech_frames:
                         pcm = np.concatenate(self._voiced_frames)
+                        duration_s = len(pcm) / SAMPLE_RATE
+                        log.debug(
+                            "[audio] emitting speech chunk: %d frames, %.2fs",
+                            n_frames,
+                            duration_s,
+                        )
                         chunk = AudioChunk(pcm=pcm)
                         # Hand off to asyncio queue from this thread
                         try:
@@ -115,7 +122,13 @@ class AudioCapture:
                                 self.chunk_queue.put_nowait, chunk
                             )
                         except RuntimeError as e:
-                            log.debug("dropped audio chunk: %s", e)
+                            log.warning("[audio] dropped chunk: %s", e)
+                    else:
+                        log.debug(
+                            "[audio] speech too short (%d frames < %d min), discarding",
+                            n_frames,
+                            self._min_speech_frames,
+                        )
                     self._voiced_frames = []
                     self._silence_frames = 0
                     self._in_speech = False

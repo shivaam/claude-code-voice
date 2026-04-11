@@ -117,15 +117,20 @@ class ConversationLoop:
         """Main consume loop: pull transcribed segments, check keywords,
         drive the state machine."""
         self.ui.set_state(State.IDLE)
+        log.debug("[loop] ConversationLoop started, state=IDLE")
         while True:
             seg: TranscribedSegment = await self.text_queue.get()
+            log.debug("[loop] received segment: %r (state=%s)", seg.text, self.conv.state.name)
             async with self.conv.lock:
                 # Any arriving segment means user is speaking
                 if self.conv.state == State.IDLE:
                     self.conv.state = State.LISTENING
                     self.ui.set_state(State.LISTENING)
+                    log.debug("[loop] state transition IDLE -> LISTENING")
 
                 self.conv.transcript_buffer.append(seg)
+                buf_text = " ".join(s.text for s in self.conv.transcript_buffer)
+                log.debug("[loop] buffer now (%d segs): %r", len(self.conv.transcript_buffer), buf_text)
                 self._render_user_draft()
 
                 hit = self.kw.check(self.conv.transcript_buffer)
@@ -133,8 +138,10 @@ class ConversationLoop:
                     continue
 
                 if hit.kind == KeywordKind.INTERRUPT:
+                    log.debug("[loop] handling INTERRUPT")
                     await self._handle_interrupt(hit)
                 elif hit.kind == KeywordKind.COMMIT:
+                    log.debug("[loop] handling COMMIT")
                     await self._handle_commit(hit)
 
     def _render_user_draft(self) -> None:
@@ -145,19 +152,23 @@ class ConversationLoop:
         # Strip trigger words from buffer
         cleaned = self.kw.strip_phrase(self.conv.transcript_buffer, hit)
         user_text = " ".join(s.text for s in cleaned).strip()
+        log.debug("[loop] committing turn: %r (stripped %d trigger words)", user_text, hit.matched_words)
         self.conv.transcript_buffer = []
         self.ui.commit_user_turn(user_text)
 
         if not user_text:
+            log.debug("[loop] user_text empty after strip, back to IDLE")
             self.conv.state = State.IDLE
             self.ui.set_state(State.IDLE)
             return
 
         self.conv.state = State.SENDING
         self.ui.set_state(State.SENDING)
+        log.debug("[loop] state transition LISTENING -> SENDING, calling claude...")
 
         try:
             response: ClaudeResponse = await self.claude.send(user_text)
+            log.debug("[loop] claude returned: %d chars", len(response.text))
         except ClaudeTimeout as e:
             log.error("claude timeout: %s", e)
             self.ui.show_error("Claude timed out. Try again.")

@@ -51,11 +51,11 @@ class Transcriber:
     async def run(self) -> None:
         """Consume loop. Runs until cancelled."""
         if self._model is None:
-            log.info("loading faster-whisper model %s", self.cfg.model)
+            log.debug("loading faster-whisper model %s", self.cfg.model)
             await asyncio.get_running_loop().run_in_executor(
                 self.cpu_pool, self._load_model
             )
-            log.info("faster-whisper model ready")
+            log.debug("faster-whisper model ready")
 
         self._running = True
         while self._running:
@@ -79,18 +79,39 @@ class Transcriber:
         audio_f32 = chunk.pcm.astype(np.float32) / 32768.0
         duration = len(audio_f32) / SAMPLE_RATE
 
-        segments, _info = self._model.transcribe(
+        log.debug("[transcribe] received chunk: %.2fs (%d samples)", duration, len(audio_f32))
+        segments, info = self._model.transcribe(
             audio_f32,
             language=self.cfg.language,
             beam_size=1,
             vad_filter=False,  # we already VAD'd upstream
+            condition_on_previous_text=False,
+            no_speech_threshold=0.95,   # very permissive — only drop if >95% confident it's silence
         )
-        texts = [s.text for s in segments]
+        # Force iteration — faster-whisper is a generator
+        segment_list = list(segments)
+        log.debug(
+            "[transcribe] whisper returned %d segments, no_speech_prob=%.3f, lang=%s",
+            len(segment_list),
+            getattr(info, "all_language_probs", [(None, 0.0)])[0][1] if getattr(info, "all_language_probs", None) else -1,
+            getattr(info, "language", "?"),
+        )
+        for i, s in enumerate(segment_list):
+            log.debug(
+                "[transcribe]   seg[%d]: text=%r avg_logprob=%.3f no_speech_prob=%.3f",
+                i,
+                s.text,
+                getattr(s, "avg_logprob", 0.0),
+                getattr(s, "no_speech_prob", 0.0),
+            )
+        texts = [s.text for s in segment_list]
         combined = " ".join(t.strip() for t in texts).strip()
         if not combined:
+            log.debug("[transcribe] -> empty, returning None")
             return None
 
         start = self._stream_clock
         end = start + duration
         self._stream_clock = end
+        log.debug("[transcribe] -> emitted: %r", combined)
         return TranscribedSegment(text=combined, start=start, end=end)
