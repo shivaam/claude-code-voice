@@ -10,7 +10,7 @@ def test_default_config_parses():
     assert cfg.triggers.interrupt == "tiger stop"
     assert cfg.triggers.fuzzy_max_edits == 2
     assert cfg.whisper.model == "large-v3"
-    assert cfg.claude.model == "sonnet"
+    assert cfg.claude.model == "opus"
 
 
 def test_load_config_missing_file_returns_defaults(tmp_path):

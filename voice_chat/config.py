@@ -35,7 +35,7 @@ voice = "af_bella"
 speed = 1.0
 
 [claude]
-model = "sonnet"
+model = "opus"
 append_system_prompt_file = "prompts/voice_mode.txt"
 timeout_seconds = 120
 fork_on_start = false
