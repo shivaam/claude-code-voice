@@ -85,17 +85,21 @@ class Transcriber:
                 self._model_repo,
             )
         except Exception as e:
-            log.error(
-                "mlx-whisper warmup FAILED for model %r: %s\n"
-                "Check ~/.config/voice-chat/config.toml [whisper] mlx_model. "
-                "Valid names have '-4bit' or '-8bit' suffix, e.g. "
-                "'mlx-community/whisper-medium.en-mlx-4bit'.",
+            log.warning(
+                "mlx-whisper warmup FAILED for model %r: %s — "
+                "continuing anyway; the model is likely cached and real "
+                "inference should work. If transcription fails repeatedly, "
+                "check [whisper] mlx_model in your config.",
                 self._model_repo,
                 e,
             )
-            raise RuntimeError(
-                f"mlx-whisper cannot load model {self._model_repo!r}: {e}"
-            ) from e
+            # Don't raise. Common cause: Textual's terminal management
+            # changes file descriptor state, breaking huggingface_hub's
+            # internal subprocess calls during cache validation. The model
+            # itself is already cached and works fine for real inference.
+            # If the model is genuinely broken (e.g. wrong name), the
+            # consecutive-failure counter in run() will crash after 3
+            # failed real transcription calls with a clear error.
 
     async def run(self) -> None:
         """Consume loop. Runs until cancelled."""
