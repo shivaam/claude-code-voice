@@ -13,14 +13,12 @@ export function ConversationLog({ entries, draft }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   const isAtBottom = useRef(true)
 
-  // Track if user is scrolled to bottom
   const handleScroll = () => {
     const el = containerRef.current
     if (!el) return
     isAtBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 50
   }
 
-  // Auto-scroll to bottom only if user is already there
   useEffect(() => {
     if (isAtBottom.current) {
       bottomRef.current?.scrollIntoView({ behavior: 'instant' })
@@ -31,7 +29,7 @@ export function ConversationLog({ entries, draft }: Props) {
     <div
       ref={containerRef}
       onScroll={handleScroll}
-      className="flex-1 overflow-y-auto px-4 py-4 space-y-4"
+      className="flex-1 overflow-y-auto px-5 py-6 space-y-6"
     >
       {entries.map(entry => {
         if (entry.role === 'code') {
@@ -40,11 +38,21 @@ export function ConversationLog({ entries, draft }: Props) {
         return <MessageBubble key={entry.id} entry={entry} />
       })}
 
-      {/* Live draft */}
+      {/* Live draft — dim italic */}
       {draft && (
-        <div className="text-[var(--user-color)] opacity-50 italic">
-          <span className="font-semibold">You: </span>
-          {draft}
+        <div className="flex gap-3 opacity-60">
+          <div
+            className="w-0.5 rounded-full flex-shrink-0 self-stretch"
+            style={{ backgroundColor: 'var(--user-color)' }}
+          />
+          <div className="flex-1 min-w-0">
+            <div className="text-xs font-semibold mb-1.5 tracking-wide uppercase text-[var(--user-color)]">
+              You
+            </div>
+            <div className="text-[15px] leading-relaxed whitespace-pre-wrap italic text-[var(--user-color)]">
+              {draft}
+            </div>
+          </div>
         </div>
       )}
 

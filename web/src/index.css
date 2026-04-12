@@ -1,28 +1,113 @@
 @import "tailwindcss";
 
 :root {
-  --bg: #0d1117;
-  --bg-code: #161b22;
-  --bg-input: #1c2128;
-  --text: #e6edf3;
-  --text-dim: #7d8590;
-  --user-color: #3fb950;
-  --claude-color: #58a6ff;
-  --error-color: #f85149;
-  --border: #30363d;
+    /* Base */
+    --bg:           #0f0820;
+    --bg-elevated:  #1a0f35;
+    --bg-code:      #1a0f35;
+    --border:       #2d1b4e;
+    --border-hover: #4a2d7a;
+
+    /* Text */
+    --text:         #f4f0ff;
+    --text-dim:     #9994b8;
+
+    /* Speaker accents */
+    --user-color:   #4ade80;
+    --claude-color: #ff9ec7;
+    --code-color:   #7dd3fc;
+
+    /* State colors */
+    --state-idle:   #9994b8;
+    --state-listen: #4ade80;
+    --state-send:   #fbbf24;
+    --state-speak:  #ff9ec7;
+    --state-error:  #ff6b6b;
+
+    /* Accents */
+    --accent:       #bc8cff;
+    --accent-warm:  #fda4af;
+
+    /* Legacy aliases (for any lingering references) */
+    --bg-input:     var(--bg-elevated);
+    --error-color:  var(--state-error);
 }
 
 body {
-  background-color: var(--bg);
-  color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  margin: 0;
-  height: 100vh;
-  overflow: hidden;
+    background: var(--bg);
+    /* subtle radial gradient wash — adds depth without noise */
+    background-image: radial-gradient(
+        ellipse at 50% 0%,
+        rgba(188, 140, 255, 0.06),
+        transparent 60%
+    );
+    color: var(--text);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-size: 15px;
+    line-height: 1.5;
+    margin: 0;
+    height: 100vh;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
 }
 
 #root {
-  height: 100vh;
-  display: flex;
-  flex-direction: column;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
 }
+
+/* Keyboard focus — show a subtle violet glow, not the browser default */
+*:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 6px;
+}
+
+/* State dot: solid dot + breathing halo via box-shadow animation. The dot
+   itself is opaque; only the halo animates so the state feels alive but
+   not distracting. */
+.state-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--state-idle);
+    transition: background 150ms ease, box-shadow 150ms ease;
+    flex-shrink: 0;
+}
+.state-dot.idle     { background: var(--state-idle); }
+.state-dot.listening {
+    background: var(--state-listen);
+    animation: pulse-listen 1.8s ease-in-out infinite;
+}
+.state-dot.sending   {
+    background: var(--state-send);
+    animation: pulse-send 1.2s ease-in-out infinite;
+}
+.state-dot.speaking  {
+    background: var(--state-speak);
+    animation: pulse-speak 1.8s ease-in-out infinite;
+}
+
+@keyframes pulse-listen {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.55); }
+    50%      { box-shadow: 0 0 0 8px rgba(74, 222, 128, 0.0); }
+}
+@keyframes pulse-send {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.55); }
+    50%      { box-shadow: 0 0 0 8px rgba(251, 191, 36, 0.0); }
+}
+@keyframes pulse-speak {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(255, 158, 199, 0.55); }
+    50%      { box-shadow: 0 0 0 8px rgba(255, 158, 199, 0.0); }
+}
+
+/* Custom scrollbar so the right edge isn't a browser-default gray strip
+   against the violet background */
+::-webkit-scrollbar { width: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 5px;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--border-hover); }
