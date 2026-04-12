@@ -1,46 +1,39 @@
 @import "tailwindcss";
 
 :root {
-    /* Base */
-    --bg:           #0f0820;
-    --bg-elevated:  #1a0f35;
-    --bg-code:      #1a0f35;
-    --border:       #2d1b4e;
-    --border-hover: #4a2d7a;
+    /* Base — more neutral, less gaming-UI */
+    --bg:           #0c0a14;
+    --bg-elevated:  #14101f;
+    --bg-code:      #14101f;
+    --border:       #1f1a2e;
+    --border-hover: #2d253f;
 
     /* Text */
-    --text:         #f4f0ff;
-    --text-dim:     #9994b8;
+    --text:         #e9e5f5;
+    --text-dim:     #837a96;
 
-    /* Speaker accents */
+    /* Speaker accents — reserved for speaker labels + state dot only */
     --user-color:   #4ade80;
-    --claude-color: #ff9ec7;
+    --claude-color: #ff8fb4;
     --code-color:   #7dd3fc;
 
-    /* State colors */
-    --state-idle:   #9994b8;
+    /* State dot colors */
+    --state-idle:   #4a4459;
     --state-listen: #4ade80;
     --state-send:   #fbbf24;
-    --state-speak:  #ff9ec7;
+    --state-speak:  #ff8fb4;
     --state-error:  #ff6b6b;
 
-    /* Accents */
-    --accent:       #bc8cff;
-    --accent-warm:  #fda4af;
+    /* Accents — used sparingly, for focus rings only */
+    --accent:       #a78bfa;
 
-    /* Legacy aliases (for any lingering references) */
-    --bg-input:     var(--bg-elevated);
+    /* Legacy aliases */
+    --bg-input:     var(--bg);
     --error-color:  var(--state-error);
 }
 
 body {
     background: var(--bg);
-    /* subtle radial gradient wash — adds depth without noise */
-    background-image: radial-gradient(
-        ellipse at 50% 0%,
-        rgba(188, 140, 255, 0.06),
-        transparent 60%
-    );
     color: var(--text);
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     font-size: 15px;
@@ -49,6 +42,8 @@ body {
     height: 100vh;
     overflow: hidden;
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: 'cv11';  /* Inter's tighter single-story 'a' */
 }
 
 #root {
@@ -57,57 +52,53 @@ body {
     flex-direction: column;
 }
 
-/* Keyboard focus — show a subtle violet glow, not the browser default */
 *:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 1.5px solid var(--accent);
     outline-offset: 2px;
-    border-radius: 6px;
+    border-radius: 4px;
 }
 
-/* State dot: solid dot + breathing halo via box-shadow animation. The dot
-   itself is opaque; only the halo animates so the state feels alive but
-   not distracting. */
+/* State dot: smaller (8px), subtle halo */
 .state-dot {
-    width: 10px;
-    height: 10px;
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
     background: var(--state-idle);
-    transition: background 150ms ease, box-shadow 150ms ease;
+    transition: background 150ms ease;
     flex-shrink: 0;
 }
-.state-dot.idle     { background: var(--state-idle); }
+.state-dot.idle      { background: var(--state-idle); }
 .state-dot.listening {
     background: var(--state-listen);
-    animation: pulse-listen 1.8s ease-in-out infinite;
+    animation: pulse-listen 2s ease-in-out infinite;
 }
 .state-dot.sending   {
     background: var(--state-send);
-    animation: pulse-send 1.2s ease-in-out infinite;
+    animation: pulse-send 1.3s ease-in-out infinite;
 }
 .state-dot.speaking  {
     background: var(--state-speak);
-    animation: pulse-speak 1.8s ease-in-out infinite;
+    animation: pulse-speak 2s ease-in-out infinite;
 }
 
 @keyframes pulse-listen {
-    0%, 100% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.55); }
-    50%      { box-shadow: 0 0 0 8px rgba(74, 222, 128, 0.0); }
+    0%, 100% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.4); }
+    50%      { box-shadow: 0 0 0 5px rgba(74, 222, 128, 0); }
 }
 @keyframes pulse-send {
-    0%, 100% { box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.55); }
-    50%      { box-shadow: 0 0 0 8px rgba(251, 191, 36, 0.0); }
+    0%, 100% { box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.4); }
+    50%      { box-shadow: 0 0 0 5px rgba(251, 191, 36, 0); }
 }
 @keyframes pulse-speak {
-    0%, 100% { box-shadow: 0 0 0 0 rgba(255, 158, 199, 0.55); }
-    50%      { box-shadow: 0 0 0 8px rgba(255, 158, 199, 0.0); }
+    0%, 100% { box-shadow: 0 0 0 0 rgba(255, 143, 180, 0.4); }
+    50%      { box-shadow: 0 0 0 5px rgba(255, 143, 180, 0); }
 }
 
-/* Custom scrollbar so the right edge isn't a browser-default gray strip
-   against the violet background */
-::-webkit-scrollbar { width: 10px; }
+/* Scrollbar — thin, mostly invisible */
+::-webkit-scrollbar { width: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {
     background: var(--border);
-    border-radius: 5px;
+    border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover { background: var(--border-hover); }

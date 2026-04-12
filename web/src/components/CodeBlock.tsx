@@ -35,22 +35,21 @@ export function CodeBlock({ language, code }: Props) {
   }
 
   return (
-    <div
-      className="relative group rounded-lg bg-[var(--bg-code)] border border-[var(--border)] overflow-hidden shadow-lg shadow-black/20"
-      style={{ borderLeftColor: 'var(--code-color)', borderLeftWidth: '3px' }}
-    >
-      <div className="flex justify-between items-center px-4 py-2 text-xs text-[var(--text-dim)] border-b border-[var(--border)] uppercase tracking-wide">
-        <span>{language || 'code'}</span>
+    <div className="relative group">
+      <div className="flex items-center justify-between mb-2">
+        <span className="text-[11px] uppercase tracking-wider text-[var(--text-dim)]">
+          {language || 'code'}
+        </span>
         <button
           onClick={handleCopy}
-          className="opacity-0 group-hover:opacity-100 transition-opacity text-[var(--text-dim)] hover:text-[var(--code-color)]"
+          className="opacity-0 group-hover:opacity-100 transition-opacity text-[var(--text-dim)] hover:text-[var(--text)]"
           aria-label="copy code"
         >
-          {copied ? <Check size={14} /> : <Copy size={14} />}
+          {copied ? <Check size={13} /> : <Copy size={13} />}
         </button>
       </div>
       <div
-        className="p-4 text-sm overflow-x-auto [&_pre]:!bg-transparent [&_pre]:!m-0 [&_pre]:!p-0"
+        className="text-[13px] leading-relaxed overflow-x-auto py-3 px-4 rounded-md bg-[var(--bg-elevated)] [&_pre]:!bg-transparent [&_pre]:!m-0 [&_pre]:!p-0"
         dangerouslySetInnerHTML={{ __html: html || `<pre>${escapeHtml(code)}</pre>` }}
       />
     </div>

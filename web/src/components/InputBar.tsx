@@ -1,5 +1,4 @@
 import { useState, useCallback } from 'react'
-import { Send } from 'lucide-react'
 
 interface Props {
   state: string
@@ -23,30 +22,22 @@ export function InputBar({ state, onSend }: Props) {
   }
 
   const placeholder =
-    state === 'LISTENING' ? 'Listening… say "tiger go" when you are done' :
-    state === 'SENDING'   ? 'Claude is thinking…' :
-    state === 'SPEAKING'  ? 'Claude is speaking… say "stop tiger" to interrupt' :
-                            'Type a message or speak'
+    state === 'LISTENING' ? 'speak, then say the commit phrase' :
+    state === 'SENDING'   ? 'thinking…' :
+    state === 'SPEAKING'  ? 'speaking — interrupt phrase to cut' :
+                            'type a message'
 
   return (
-    <div className="border-t border-[var(--border)] px-5 py-4 bg-[var(--bg)]">
-      <div className="flex items-center gap-3 px-4 py-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border)] focus-within:border-[var(--accent)] transition-colors">
+    <div className="px-8 py-4">
+      <div className="max-w-3xl mx-auto">
         <input
           type="text"
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
-          className="flex-1 bg-transparent text-[15px] text-[var(--text)] placeholder:text-[var(--text-dim)] outline-none"
+          className="w-full bg-transparent text-[15px] text-[var(--text)] placeholder:text-[var(--text-dim)] outline-none border-t border-[var(--border)] pt-4"
         />
-        <button
-          onClick={handleSubmit}
-          disabled={!text.trim()}
-          className="text-[var(--text-dim)] hover:text-[var(--accent)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-          aria-label="send"
-        >
-          <Send size={18} />
-        </button>
       </div>
     </div>
   )

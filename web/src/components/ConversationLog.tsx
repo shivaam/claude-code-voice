@@ -29,34 +29,29 @@ export function ConversationLog({ entries, draft }: Props) {
     <div
       ref={containerRef}
       onScroll={handleScroll}
-      className="flex-1 overflow-y-auto px-5 py-6 space-y-6"
+      className="flex-1 overflow-y-auto px-8 py-8"
     >
-      {entries.map(entry => {
-        if (entry.role === 'code') {
-          return <CodeBlock key={entry.id} language={entry.language || ''} code={entry.text} />
-        }
-        return <MessageBubble key={entry.id} entry={entry} />
-      })}
+      <div className="max-w-3xl mx-auto space-y-8">
+        {entries.map(entry => {
+          if (entry.role === 'code') {
+            return <CodeBlock key={entry.id} language={entry.language || ''} code={entry.text} />
+          }
+          return <MessageBubble key={entry.id} entry={entry} />
+        })}
 
-      {/* Live draft — dim italic */}
-      {draft && (
-        <div className="flex gap-3 opacity-60">
-          <div
-            className="w-0.5 rounded-full flex-shrink-0 self-stretch"
-            style={{ backgroundColor: 'var(--user-color)' }}
-          />
-          <div className="flex-1 min-w-0">
-            <div className="text-xs font-semibold mb-1.5 tracking-wide uppercase text-[var(--user-color)]">
-              You
+        {draft && (
+          <div>
+            <div className="text-[11px] uppercase tracking-wider text-[var(--user-color)] opacity-60 mb-1.5">
+              you
             </div>
-            <div className="text-[15px] leading-relaxed whitespace-pre-wrap italic text-[var(--user-color)]">
+            <div className="text-[15px] leading-relaxed text-[var(--user-color)] opacity-60 italic whitespace-pre-wrap">
               {draft}
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      <div ref={bottomRef} />
+        <div ref={bottomRef} />
+      </div>
     </div>
   )
 }

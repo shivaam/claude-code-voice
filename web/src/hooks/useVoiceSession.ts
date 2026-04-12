@@ -167,5 +167,18 @@ export function useVoiceSession(sessionId: string) {
     ws.send(JSON.stringify(msg))
   }, [])
 
-  return { state, entries, draft, error, sendText, isConnected }
+  // Pause the mic (e.g. while the practice modal is open) so we don't
+  // double-process the user's voice into the main session's WS.
+  const pauseMic = useCallback(() => {
+    stopMic()
+  }, [stopMic])
+
+  const resumeMic = useCallback(() => {
+    const ws = wsRef.current
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      startMic(ws)
+    }
+  }, [startMic])
+
+  return { state, entries, draft, error, sendText, isConnected, pauseMic, resumeMic }
 }
