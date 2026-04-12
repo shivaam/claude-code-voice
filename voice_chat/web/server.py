@@ -8,7 +8,6 @@ that bridge browser audio/events over the WebSocket.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -24,7 +23,6 @@ from voice_chat.main import ConversationLoop, read_system_prompt
 from voice_chat.response_parser import parse as parse_response
 from voice_chat.session_manager import SessionManager, SessionNotFound
 from voice_chat.stt import create_stt
-from voice_chat.state import State
 
 log = logging.getLogger(__name__)
 
@@ -84,8 +82,10 @@ async def voice_session(ws: WebSocket, session_id: str):
     try:
         resolved = sm.resolve_full(session_id)
     except SessionNotFound as e:
-        await ws.send_json({"type": "error", "message": str(e)})
-        await ws.close()
+        import contextlib
+        with contextlib.suppress(Exception):
+            await ws.send_json({"type": "error", "message": str(e)})
+            await ws.close()
         return
 
     session_cwd = resolved.cwd or None
@@ -158,25 +158,35 @@ async def voice_session(ws: WebSocket, session_id: str):
 
     try:
         # Wait until any task finishes (usually the WS closing)
-        done, pending = await asyncio.wait(
+        done, _pending = await asyncio.wait(
             [audio_recv_task, trans_task, driver_task],
             return_when=asyncio.FIRST_COMPLETED,
         )
         for task in done:
-            if task.exception():
-                log.error("[web] task failed: %s", task.exception())
+            exc = task.exception()
+            if exc is not None:
+                log.error("[web] task failed: %s", exc)
     except WebSocketDisconnect:
         log.info("[web] session %s: client disconnected", session_id[:8])
     except Exception as e:
         log.error("[web] session %s: error: %s", session_id[:8], e)
     finally:
-        # Cleanup
-        for task in [audio_recv_task, trans_task, driver_task]:
+        # Cancel in consumer-to-producer order: driver consumes from the
+        # text queue and calls out to LLM/UI/TTS; transcriber feeds it;
+        # audio_recv is the source. Cancelling the driver first avoids
+        # it writing to a closed WebSocket mid-LLM-call.
+        for task in (driver_task, trans_task, audio_recv_task):
             task.cancel()
+        # Bounded wait — if any task swallows CancelledError we don't hang.
+        for task in (driver_task, trans_task, audio_recv_task):
             try:
-                await task
-            except (asyncio.CancelledError, Exception):
+                await asyncio.wait_for(task, timeout=2.0)
+            except asyncio.TimeoutError:
+                log.warning("[web] task %s did not exit within 2s", task.get_name())
+            except asyncio.CancelledError:
                 pass
+            except Exception as e:
+                log.debug("[web] task cleanup raised: %s", e)
         audio_source.stop()
         cpu_pool.shutdown(wait=False, cancel_futures=True)
         log.info("[web] session %s: cleaned up", session_id[:8])
