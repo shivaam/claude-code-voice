@@ -37,6 +37,14 @@ class WebTTS:
         self._try_load_kokoro()
 
     def _try_load_kokoro(self) -> None:
+        if self.cfg.engine != "kokoro":
+            log.warning(
+                "[tts-web] cfg.engine=%r is not supported on web (browser "
+                "cannot play local 'say' output); TTS will be disabled for "
+                "this session",
+                self.cfg.engine,
+            )
+            return
         try:
             from kokoro_onnx import Kokoro
             search_dirs = [
@@ -79,21 +87,29 @@ class WebTTS:
 
         samples, sample_rate = await loop.run_in_executor(self.cpu_pool, synth)
 
-        # Send sample rate as a JSON message first so browser can configure
-        await self.ws.send_json({
-            "type": "tts_start",
-            "sample_rate": sample_rate,
-            "total_samples": len(samples),
-        })
+        from fastapi import WebSocketDisconnect
+        try:
+            # Send sample rate as a JSON message first so browser can configure
+            await self.ws.send_json({
+                "type": "tts_start",
+                "sample_rate": sample_rate,
+                "total_samples": len(samples),
+            })
 
-        # Stream audio in chunks for smooth playback
-        offset = 0
-        while offset < len(samples):
-            chunk = samples[offset : offset + WS_AUDIO_CHUNK]
-            await self.ws.send_bytes(chunk.tobytes())
-            offset += WS_AUDIO_CHUNK
-            # Yield to event loop between chunks so cancellation can fire
-            await asyncio.sleep(0)
+            # Stream audio in chunks for smooth playback.
+            # Use explicit little-endian Float32 ('<f4') for wire clarity — the
+            # browser's Float32Array assumes little-endian, which matches all
+            # mainstream targets but making it explicit avoids surprises.
+            samples_le = samples.astype('<f4')
+            offset = 0
+            while offset < len(samples_le):
+                chunk = samples_le[offset : offset + WS_AUDIO_CHUNK]
+                await self.ws.send_bytes(chunk.tobytes())
+                offset += WS_AUDIO_CHUNK
+                # Yield to event loop between chunks so cancellation can fire
+                await asyncio.sleep(0)
 
-        await self.ws.send_json({"type": "tts_end"})
-        log.debug("[tts-web] sent %d samples at %dHz", len(samples), sample_rate)
+            await self.ws.send_json({"type": "tts_end"})
+            log.debug("[tts-web] sent %d samples at %dHz", len(samples), sample_rate)
+        except (WebSocketDisconnect, ConnectionError) as e:
+            log.info("[tts-web] client disconnected mid-stream: %s", e)
