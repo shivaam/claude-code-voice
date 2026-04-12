@@ -23,8 +23,25 @@ export function useVoiceSession(sessionId: string) {
   // (forward-clamped so we never try to schedule in the past).
   const ttsSampleRateRef = useRef(24000)
   const ttsNextStartRef = useRef(0)
+  // Track all currently-scheduled sources so we can stop them on
+  // unmount/navigation (otherwise scheduled audio keeps playing after
+  // the user has clicked "back").
+  const ttsSourcesRef = useRef<AudioBufferSourceNode[]>([])
 
   const { start: startMic, stop: stopMic } = useAudioCapture()
+
+  // Stop all in-flight TTS playback immediately. Safe to call multiple times.
+  const stopAllTTS = useCallback(() => {
+    for (const s of ttsSourcesRef.current) {
+      try {
+        s.stop()
+      } catch {
+        /* already stopped or not yet started */
+      }
+    }
+    ttsSourcesRef.current = []
+    ttsNextStartRef.current = 0
+  }, [])
 
   // Enqueue one TTS chunk for playback. Called synchronously per WS frame —
   // the actual audio playback happens on the AudioContext's timeline, so
@@ -45,6 +62,12 @@ export function useVoiceSession(sessionId: string) {
     const source = ctx.createBufferSource()
     source.buffer = buffer
     source.connect(ctx.destination)
+
+    // Track for stop-all on navigation; self-remove when playback ends.
+    ttsSourcesRef.current.push(source)
+    source.onended = () => {
+      ttsSourcesRef.current = ttsSourcesRef.current.filter(s => s !== source)
+    }
 
     // Schedule: start at either currentTime (if we've fallen behind) or at
     // the end of the previously scheduled chunk (gap-free playback).
@@ -119,7 +142,19 @@ export function useVoiceSession(sessionId: string) {
     }
 
     return () => {
+      // Cleanup when sessionId changes or component unmounts (e.g. user
+      // clicks "back"). Must:
+      //   1. Stop mic capture so we don't keep sending audio.
+      //   2. Stop any scheduled TTS so Claude's voice cuts immediately,
+      //      not "as the browser drains the AudioContext timeline".
+      //   3. Close the AudioContext to release the audio device.
+      //   4. Close the WebSocket so the backend tears down the session.
       stopMic()
+      stopAllTTS()
+      if (audioCtxRef.current) {
+        audioCtxRef.current.close().catch(() => { /* ignore */ })
+        audioCtxRef.current = null
+      }
       ws.close()
     }
   }, [sessionId])
