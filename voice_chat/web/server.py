@@ -122,7 +122,7 @@ async def voice_session(ws: WebSocket, session_id: str):
     from voice_chat.tts.web_tts import WebTTS
     from voice_chat.ui.web_ui import WebUI
 
-    audio_source = WebSocketAudioSource(ws=ws, chunk_queue=audio_q)
+    audio_source = WebSocketAudioSource(ws=ws, chunk_queue=audio_q, cfg=cfg.vad)
     ui = WebUI(ws=ws)
     tts = WebTTS(ws=ws, cfg=cfg.tts, cpu_pool=cpu_pool)
 
