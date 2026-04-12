@@ -41,6 +41,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from rich.panel import Panel
 from rich.syntax import Syntax
 from rich.text import Text
 from textual import work
@@ -235,10 +236,16 @@ class VoiceChatApp(App):
             code.strip(),
             language or "text",
             theme="monokai",
-            line_numbers=False,
+            line_numbers=True,
             word_wrap=False,
         )
-        self._conversation.write(syntax)
+        panel = Panel(
+            syntax,
+            border_style="dim",
+            title=f"[dim]{language or 'code'}[/dim]",
+            padding=(0, 1),
+        )
+        self._conversation.write(panel)
         self._conversation.scroll_end(animate=False)
 
     def show_error(self, message: str) -> None:
