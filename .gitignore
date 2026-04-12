@@ -21,3 +21,4 @@ voice-chat.log
 
 # OS
 .DS_Store
+uv.lock

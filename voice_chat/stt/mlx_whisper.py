@@ -1,6 +1,6 @@
 """mlx-whisper wrapper for Apple Silicon GPU / Neural Engine inference.
 
-Drop-in replacement for ``voice_chat.transcriber.Transcriber`` that runs
+Drop-in replacement for ``voice_chat.stt.faster_whisper.Transcriber`` that runs
 Whisper on Apple's MLX framework instead of CTranslate2. Typically 3-5x
 faster than faster-whisper on M-series chips for the same model size.
 
@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from voice_chat.audio_capture import AudioChunk, SAMPLE_RATE
+from voice_chat.audio.microphone import AudioChunk, SAMPLE_RATE
 from voice_chat.config import WhisperCfg
 from voice_chat.state import TranscribedSegment, is_hallucination
 

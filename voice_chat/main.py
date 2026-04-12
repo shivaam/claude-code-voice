@@ -15,16 +15,17 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from voice_chat import __version__
-from voice_chat.audio_capture import AudioCapture
-from voice_chat.claude_runner import (
+from voice_chat.audio import create_audio_source
+from voice_chat.config import Config, load_config
+from voice_chat.keyword_watcher import KeywordHit, KeywordKind, KeywordWatcher
+from voice_chat.llm import (
     ClaudeContextTooLong,
     ClaudeError,
     ClaudeResponse,
     ClaudeRunner,
     ClaudeTimeout,
+    create_llm,
 )
-from voice_chat.config import Config, load_config
-from voice_chat.keyword_watcher import KeywordHit, KeywordKind, KeywordWatcher
 from voice_chat.response_parser import parse as parse_response
 from voice_chat.session_manager import SessionManager, SessionNotFound
 from voice_chat.state import (
@@ -32,36 +33,11 @@ from voice_chat.state import (
     State,
     TranscribedSegment,
 )
-from voice_chat.transcriber import Transcriber
-from voice_chat.tts_player import TtsPlayer
-from voice_chat.ui import UI
+from voice_chat.stt import create_stt
+from voice_chat.tts import create_tts
+from voice_chat.ui import create_ui
 
 log = logging.getLogger(__name__)
-
-
-def _select_transcriber_cls(backend: str):
-    """Return the Transcriber class to instantiate, based on config.
-
-    ``backend="mlx"`` uses the Apple Silicon GPU / Neural Engine via
-    mlx-whisper (optional dep: ``pip install 'voice-chat[mlx]'``). Any
-    other value, or a failed mlx-whisper import, falls back to the
-    default faster-whisper implementation so voice-chat still works.
-    """
-    if backend == "mlx":
-        try:
-            from voice_chat.transcriber_mlx import Transcriber as MlxTranscriber
-            log.info("[transcribe] using mlx-whisper backend (Apple GPU)")
-            return MlxTranscriber
-        except ImportError as e:
-            log.error(
-                "[transcribe] backend=mlx requested but mlx-whisper not "
-                "installed (%s); falling back to faster-whisper. Install "
-                "with: pip install 'voice-chat[mlx]'",
-                e,
-            )
-            return Transcriber
-    log.info("[transcribe] using faster-whisper backend (CPU)")
-    return Transcriber
 
 
 def setup_logging(cfg: Config, verbose: bool) -> None:
@@ -124,13 +100,13 @@ class ConversationLoop:
 
     def __init__(
         self,
-        ui: UI,
+        ui,  # UIBackend — duck-typed
         keyword_watcher: KeywordWatcher,
-        claude_runner: ClaudeRunner,
-        tts_player: TtsPlayer,
+        claude_runner,  # LLMBackend — duck-typed
+        tts_player,  # TTSBackend — duck-typed
         text_queue: asyncio.Queue,
         cpu_pool: ThreadPoolExecutor,
-        audio_capture: "AudioCapture | None" = None,
+        audio_capture=None,  # AudioSource — duck-typed
     ) -> None:
         self.ui = ui
         self.kw = keyword_watcher
@@ -391,29 +367,32 @@ async def async_main() -> int:
     cpu_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="voice-chat-cpu")
     loop = asyncio.get_running_loop()
 
-    ui = UI()
+    # All backends are instantiated via factories based on config. Each
+    # factory knows how to read the relevant config section, handle
+    # fallbacks for missing optional dependencies, and return a duck-typed
+    # backend that conforms to the matching Protocol in interfaces.py.
+    ui = create_ui(cfg.ui)
     keyword_watcher = KeywordWatcher(
         commit=cfg.triggers.commit,
         interrupt=cfg.triggers.interrupt,
         max_edits=cfg.triggers.fuzzy_max_edits,
     )
-    claude_runner = ClaudeRunner(
+    claude_runner = create_llm(
+        cfg.claude,
         session_id=session_id,
-        model=cfg.claude.model,
         system_prompt=system_prompt,
-        timeout_seconds=cfg.claude.timeout_seconds,
         cwd=session_cwd,
-        append_prompt_mode=cfg.claude.append_system_prompt_mode,
     )
-    tts_player = TtsPlayer(cfg=cfg.tts, cpu_pool=cpu_pool)
-    TranscriberImpl = _select_transcriber_cls(cfg.whisper.backend)
-    transcriber = TranscriberImpl(
-        cfg=cfg.whisper,
+    tts_player = create_tts(cfg.tts, cpu_pool=cpu_pool)
+    transcriber = create_stt(
+        cfg.whisper,
         chunk_queue=audio_q,
         text_queue=text_q,
         cpu_pool=cpu_pool,
     )
-    audio_capture = AudioCapture(cfg=cfg.vad, chunk_queue=audio_q, loop=loop)
+    audio_capture = create_audio_source(
+        cfg.vad, chunk_queue=audio_q, loop=loop
+    )
 
     loop_driver = ConversationLoop(
         ui=ui,

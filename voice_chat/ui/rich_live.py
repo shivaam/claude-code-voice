@@ -1,7 +1,11 @@
-"""Rich-based terminal UI.
+"""Rich-based terminal UI (the original v1 backend).
 
-Shows current state, live transcript of both sides, extracted code blocks,
-and error banners. Uses rich.live.Live to update in place.
+Uses ``rich.live.Live`` to paint a single panel at the bottom of the
+terminal that updates in place. Simple and dependency-light, but has
+no real scrollback — content that leaves the top of the live region
+is not recoverable by the user's terminal scrollback.
+
+Implements ``voice_chat.interfaces.UIBackend``.
 """
 from __future__ import annotations
 
@@ -29,8 +33,8 @@ _STATE_COLORS = {
 }
 
 
-class UI:
-    """Terminal UI that renders conversation state + transcript in place."""
+class RichLiveUI:
+    """Rich Live-based terminal UI. Implements ``UIBackend`` via duck typing."""
 
     def __init__(self, max_lines: int = 40) -> None:
         self.console = Console()

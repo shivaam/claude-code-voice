@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from voice_chat.audio_capture import AudioChunk, SAMPLE_RATE
+from voice_chat.audio.microphone import AudioChunk, SAMPLE_RATE
 from voice_chat.config import WhisperCfg
 from voice_chat.state import TranscribedSegment, is_hallucination
 

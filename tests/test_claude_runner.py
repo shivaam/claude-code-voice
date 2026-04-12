@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from voice_chat.claude_runner import (
+from voice_chat.llm.claude_code import (
     ClaudeRunner,
     ClaudeResponse,
     ClaudeError,

@@ -55,6 +55,7 @@ fork_on_start = false
 pointer_file = "~/.config/voice-chat/current_session"
 
 [ui]
+backend = "textual"            # "textual" | "rich-live"
 show_live_transcript = true
 show_state = true
 code_block_style = "terminal"
@@ -118,6 +119,10 @@ class SessionCfg:
 
 @dataclass
 class UiCfg:
+    # Which UI backend to use. "textual" is the new full-TUI default with
+    # proper scrollback, keyboard shortcuts, etc. "rich-live" is the v1
+    # original rich.Live-based UI kept as a fallback.
+    backend: str = "textual"
     show_live_transcript: bool = True
     show_state: bool = True
     code_block_style: str = "terminal"
