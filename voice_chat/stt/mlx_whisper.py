@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -23,6 +24,21 @@ from voice_chat.config import WhisperCfg
 from voice_chat.state import TranscribedSegment, is_hallucination
 
 log = logging.getLogger(__name__)
+
+# MLX runs inference on the GPU via Metal. Two concurrent mlx_whisper.transcribe
+# calls (e.g. the main WS session + the practice WS session running
+# simultaneously) cause a Metal command-buffer assertion that aborts the
+# process:
+#
+#   -[_MTLCommandBuffer addCompletedHandler:]:1011: failed assertion
+#   `Completed handler provided after commit call'
+#
+# Each Transcriber instance has its own ThreadPoolExecutor so the two calls
+# would otherwise run in parallel threads. A module-level threading.Lock
+# serializes them across every Transcriber instance in the process without
+# any coordination from the callers. The lock is held only for the duration
+# of the transcribe call, not across the entire run() loop.
+_MLX_INFERENCE_LOCK = threading.Lock()
 
 
 class Transcriber:
@@ -70,15 +86,16 @@ class Transcriber:
             # NOTE: do NOT pass beam_size — mlx-whisper raises
             # 'Beam search decoder is not yet implemented' for any beam_size
             # value including 1. Let it default to greedy.
-            self._mlx_whisper.transcribe(
-                dummy,
-                path_or_hf_repo=self._model_repo,
-                language=self.cfg.language,
-                condition_on_previous_text=False,
-                without_timestamps=True,
-                no_speech_threshold=0.95,
-                verbose=None,
-            )
+            with _MLX_INFERENCE_LOCK:
+                self._mlx_whisper.transcribe(
+                    dummy,
+                    path_or_hf_repo=self._model_repo,
+                    language=self.cfg.language,
+                    condition_on_previous_text=False,
+                    without_timestamps=True,
+                    no_speech_threshold=0.95,
+                    verbose=None,
+                )
             log.info(
                 "mlx-whisper warmup complete in %.2fs (model=%s)",
                 time.time() - t0,
@@ -164,15 +181,19 @@ class Transcriber:
         )
         t0 = time.time()
         # NOTE: beam_size omitted — mlx-whisper doesn't implement it.
-        result = self._mlx_whisper.transcribe(
-            audio_f32,
-            path_or_hf_repo=self._model_repo,
-            language=self.cfg.language,
-            condition_on_previous_text=False,
-            no_speech_threshold=0.95,  # very permissive — only drop if >95% confident it's silence
-            without_timestamps=True,
-            verbose=None,
-        )
+        # Held in a process-global lock to prevent concurrent Metal
+        # command-buffer access when multiple WebSocket sessions (main +
+        # practice) are transcribing simultaneously.
+        with _MLX_INFERENCE_LOCK:
+            result = self._mlx_whisper.transcribe(
+                audio_f32,
+                path_or_hf_repo=self._model_repo,
+                language=self.cfg.language,
+                condition_on_previous_text=False,
+                no_speech_threshold=0.95,  # very permissive — only drop if >95% confident it's silence
+                without_timestamps=True,
+                verbose=None,
+            )
         inference_s = time.time() - t0
         log.debug(
             "[transcribe] inference: %.2fs for %.2fs audio (%.1fx realtime)",
