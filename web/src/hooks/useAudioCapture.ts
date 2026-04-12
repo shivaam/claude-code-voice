@@ -8,11 +8,11 @@ import { useRef, useCallback, useEffect } from 'react'
  * The browser's built-in AEC removes speaker output from the mic input,
  * solving the echo problem that plagued the CLI version.
  */
-export function useAudioCapture(ws: WebSocket | null) {
+export function useAudioCapture() {
   const ctxRef = useRef<AudioContext | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
 
-  const start = useCallback(async () => {
+  const start = useCallback(async (ws: WebSocket) => {
     if (!ws || ws.readyState !== WebSocket.OPEN) return
 
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -41,7 +41,7 @@ export function useAudioCapture(ws: WebSocket | null) {
 
     ctxRef.current = ctx
     streamRef.current = stream
-  }, [ws])
+  }, [])
 
   const stop = useCallback(() => {
     streamRef.current?.getTracks().forEach(t => t.stop())
