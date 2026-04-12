@@ -13,8 +13,9 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
 from voice_chat.config import load_config
 from voice_chat.keyword_watcher import KeywordWatcher
@@ -81,6 +82,54 @@ async def list_sessions():
         }
         for s in sessions
     ]
+
+
+class TriggersPayload(BaseModel):
+    commit: str
+    interrupt: str
+    fuzzy_max_edits: int
+
+
+class SettingsPayload(BaseModel):
+    triggers: TriggersPayload
+
+
+@app.get("/api/settings")
+async def get_settings():
+    """Return the current keyword-trigger settings."""
+    cfg = load_config()
+    return {
+        "triggers": {
+            "commit": cfg.triggers.commit,
+            "interrupt": cfg.triggers.interrupt,
+            "fuzzy_max_edits": cfg.triggers.fuzzy_max_edits,
+        }
+    }
+
+
+@app.post("/api/settings")
+async def update_settings(payload: SettingsPayload):
+    """Update keyword-trigger settings. Saves to config.toml; takes effect
+    on next session reconnect (not hot-reloaded into the running
+    ConversationLoop)."""
+    from voice_chat.config import save_config
+
+    commit = payload.triggers.commit.strip()
+    interrupt = payload.triggers.interrupt.strip()
+    edits = payload.triggers.fuzzy_max_edits
+
+    if not commit or not interrupt:
+        raise HTTPException(status_code=400, detail="commit and interrupt must be non-empty")
+    if not (0 <= edits <= 10):
+        raise HTTPException(status_code=400, detail="fuzzy_max_edits must be in [0, 10]")
+
+    cfg = load_config()
+    cfg.triggers.commit = commit
+    cfg.triggers.interrupt = interrupt
+    cfg.triggers.fuzzy_max_edits = edits
+    save_config(cfg)
+
+    return {"ok": True, "requires_restart": True}
 
 
 @app.websocket("/ws/{session_id}")

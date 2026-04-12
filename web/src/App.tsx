@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react'
+import { Settings as SettingsIcon } from 'lucide-react'
 import { ConversationLog } from './components/ConversationLog'
 import { InputBar } from './components/InputBar'
+import { SettingsModal } from './components/SettingsModal'
 import { useVoiceSession } from './hooks/useVoiceSession'
 import type { SessionInfo } from './types'
 
@@ -41,6 +43,8 @@ function SessionPicker({ onSelect }: { onSelect: (id: string) => void }) {
 
 function VoiceSession({ sessionId, onBack }: { sessionId: string; onBack: () => void }) {
   const { state, entries, draft, error, sendText } = useVoiceSession(sessionId)
+  const [showSettings, setShowSettings] = useState(false)
+  const [, setShowPractice] = useState<{ commit: string; interrupt: string; fuzzy_max_edits: number } | null>(null)
 
   const stateClass =
     state === 'LISTENING' ? 'listening' :
@@ -63,9 +67,18 @@ function VoiceSession({ sessionId, onBack }: { sessionId: string; onBack: () => 
             {state}
           </span>
         </div>
-        <span className="text-xs font-mono text-[var(--text-dim)] px-2 py-1 rounded bg-[var(--bg-elevated)]">
-          {sessionId.slice(0, 8)}
-        </span>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowSettings(true)}
+            className="text-[var(--text-dim)] hover:text-[var(--text)] p-1 rounded transition-colors"
+            aria-label="settings"
+          >
+            <SettingsIcon size={16} />
+          </button>
+          <span className="text-xs font-mono text-[var(--text-dim)] px-2 py-1 rounded bg-[var(--bg-elevated)]">
+            {sessionId.slice(0, 8)}
+          </span>
+        </div>
       </header>
 
       <ConversationLog entries={entries} draft={draft} />
@@ -77,6 +90,17 @@ function VoiceSession({ sessionId, onBack }: { sessionId: string; onBack: () => 
       )}
 
       <InputBar state={state} onSend={sendText} />
+
+      {showSettings && (
+        <SettingsModal
+          onClose={() => setShowSettings(false)}
+          onOpenPractice={(t) => {
+            console.log('practice requested for', t)
+            setShowPractice(t)
+            alert('Practice mode ships in the next update')
+          }}
+        />
+      )}
     </div>
   )
 }

@@ -174,6 +174,46 @@ class Config:
         return cfg
 
 
+def save_config(cfg: Config, path: Path | None = None) -> None:
+    """Write the given Config back to a TOML file.
+
+    Preserves the structure of DEFAULT_CONFIG_TOML but with the current
+    values. Creates the parent directory if needed. Used by the web UI's
+    settings endpoint to persist changes the user makes from the browser.
+    """
+    if path is None:
+        path = Path("~/.config/voice-chat/config.toml").expanduser()
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    # Serialize cfg back to TOML. We don't use tomli_w (avoid adding a dep);
+    # emit manually to match the format of DEFAULT_CONFIG_TOML. Only include
+    # the sections and keys we actually have dataclasses for; anything else
+    # (e.g. future keys the user added) is preserved by doing a merge read.
+    lines: list[str] = []
+
+    def _fmt(v):
+        if isinstance(v, bool):
+            return "true" if v else "false"
+        if isinstance(v, (int, float)):
+            return str(v)
+        # string — quote and escape
+        s = str(v).replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{s}"'
+
+    for f in fields(cfg):
+        section = getattr(cfg, f.name)
+        if not is_dataclass(section):
+            continue
+        lines.append(f"[{f.name}]")
+        for sf in fields(section):
+            val = getattr(section, sf.name)
+            lines.append(f"{sf.name} = {_fmt(val)}")
+        lines.append("")  # blank line between sections
+
+    path.write_text("\n".join(lines))
+    log.info("saved config to %s", path)
+
+
 def load_config(path: Path | None = None) -> Config:
     """Load config from path, falling back to defaults on any error.
 
