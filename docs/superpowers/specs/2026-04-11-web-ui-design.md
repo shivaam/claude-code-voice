@@ -398,14 +398,32 @@ open_browser = true
 
 ## What this enables that CLI can't do
 
+### Core improvements
 - **Native echo cancellation** (the #1 motivator)
-- **Text + voice input** side by side in the same UI
-- **Copy/paste** from code blocks
+- **Text + voice input** side by side — type when Whisper would mangle a term, speak when thinking out loud
+- **Copy/paste** from code blocks with one click
+- **Keyboard shortcuts** that actually work reliably (browser event handling vs terminal escape sequences)
+
+### TTS controls (new with web)
+- **Pause/resume Kokoro mid-response** — click a button or press spacebar to pause Claude's voice, think about what was just said, resume when ready. CLI can't do this because sounddevice's OutputStream doesn't support pause cleanly.
+- **Speed slider** — change Kokoro's playback speed in real-time (0.5x for difficult material, 1.5x for review). Adjusts without restarting the session.
+- **Skip/replay** — jump back 10 seconds in Claude's response to re-hear something, or skip ahead.
+
+### Side panel for follow-up questions
+- **Parallel clarification chat** — a collapsible side panel where you can ask quick questions about Claude's response WITHOUT interrupting the main Socratic flow. Example: Claude explains angular momentum, you don't understand "torque" — open the side panel, type "what is torque in simple terms", get a quick answer, close the panel, continue the main conversation. The main session's context isn't polluted with your sidebar tangent.
+- Implementation: side panel sends to a SEPARATE `claude -p` call (no `--resume`, fresh context with just the question + the specific excerpt you're asking about). Stateless, cheap, doesn't grow the main session's context window.
+
+### Learning-specific features
 - **Pinned context** as a visible text area you can edit mid-session
 - **Session picker** as a proper dropdown, not `--list` + copy-paste UUID
 - **Audio level meter** showing mic input in real time
 - **Model/voice/settings panel** — change config without editing TOML
 - **Metrics dashboard** — cost, latency, turn count, cache hit rate
 - **Shareable sessions** — export conversation as markdown or HTML
+- **Bookmarks** — mark a moment in the conversation as "important" for later review
 - **Dark/light theme toggle**
-- **Keyboard shortcuts** that actually work reliably (browser event handling vs terminal escape sequences)
+
+### Future potential
+- **Multi-session tabs** — multiple learning topics open at once
+- **Mobile support** — access from phone on the same network (browser audio APIs work on mobile)
+- **Collaborative learning** — two people on the same session, each with their own mic, Claude sees who said what
