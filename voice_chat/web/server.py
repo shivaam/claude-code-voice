@@ -44,6 +44,28 @@ async def index():
     return {"error": "Frontend not built. Run: cd web && npm run build"}
 
 
+@app.get("/audio-processor.js")
+async def audio_processor_js():
+    """Serve the AudioWorklet from dist/ root. Vite copies public/ files
+    to the dist root at build time; this route makes them reachable."""
+    from fastapi.responses import FileResponse
+    from fastapi import HTTPException
+    path = STATIC_DIR / "audio-processor.js"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="audio-processor.js not in dist/")
+    return FileResponse(path, media_type="application/javascript")
+
+
+@app.get("/favicon.svg")
+async def favicon():
+    from fastapi.responses import FileResponse
+    from fastapi import HTTPException
+    path = STATIC_DIR / "favicon.svg"
+    if not path.exists():
+        raise HTTPException(status_code=404)
+    return FileResponse(path, media_type="image/svg+xml")
+
+
 @app.get("/api/sessions")
 async def list_sessions():
     """List recent Claude Code sessions for the session picker."""
