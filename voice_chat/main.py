@@ -427,12 +427,9 @@ async def async_main() -> int:
             parsed_last = parse_response(last_msg)
             for cb in parsed_last.code_blocks:
                 ui.show_code_block(cb.language, cb.code)
-            # Prefix with "─── previous turn ───" so it's clearly historical,
-            # not confused with a fresh Claude response.
-            preview = parsed_last.narration
-            if len(preview) > 300:
-                preview = preview[:300].rstrip() + " …"
-            ui.commit_claude_turn("─── previous turn ───\n" + preview)
+            # Show full text — Textual's RichLog handles long content with
+            # scrollback. Prefix so it's clearly from the previous session.
+            ui.commit_claude_turn("─── previous turn ───\n" + parsed_last.narration)
 
     async def _run_voice_workers():
         """Start audio → transcriber → conversation loop. Runs until cancelled."""
