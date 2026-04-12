@@ -435,11 +435,8 @@ async def async_main() -> int:
         parsed_last = parse_response(last_msg)
         for cb in parsed_last.code_blocks:
             ui.show_code_block(cb.language, cb.code)
-        # Trim very long previous turns to ~500 chars for the header view
-        display = parsed_last.narration
-        if len(display) > 500:
-            display = display[:500].rstrip() + " …"
-        ui.commit_claude_turn(display)
+        # Show the full narration — rich wraps long text on its own.
+        ui.commit_claude_turn(parsed_last.narration)
 
     audio_capture.start()
     trans_task = asyncio.create_task(transcriber.run())
