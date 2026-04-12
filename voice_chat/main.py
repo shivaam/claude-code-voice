@@ -73,6 +73,10 @@ def parse_args() -> argparse.Namespace:
         "--list", action="store_true", help="List 10 recent sessions and exit"
     )
     p.add_argument(
+        "--web", action="store_true",
+        help="Start the web UI server instead of CLI"
+    )
+    p.add_argument(
         "--verbose", "-v", action="store_true", help="Debug logging"
     )
     p.add_argument(
@@ -499,6 +503,29 @@ async def async_main() -> int:
 
 
 def main() -> int:
+    # --web short-circuits before asyncio.run() because uvicorn.run() starts
+    # its own event loop; nesting them raises "asyncio.run() cannot be
+    # called from a running event loop".
+    args = parse_args()
+    if args.web:
+        from voice_chat.web.server import start_server
+        cfg = load_config()
+        setup_logging(cfg, args.verbose)
+        port = cfg.web.port
+        host = cfg.web.host
+        print(
+            f"Starting voice-chat web server at http://{host}:{port}",
+            file=sys.stderr,
+        )
+        if cfg.web.open_browser:
+            import webbrowser
+            webbrowser.open(f"http://{host}:{port}")
+        try:
+            start_server(host=host, port=port)
+        except KeyboardInterrupt:
+            return 130
+        return 0
+
     try:
         return asyncio.run(async_main())
     except KeyboardInterrupt:

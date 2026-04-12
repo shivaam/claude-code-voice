@@ -63,6 +63,11 @@ code_block_style = "terminal"
 [logging]
 level = "INFO"
 file = "~/.local/share/voice-chat/voice-chat.log"
+
+[web]
+port = 8765
+host = "127.0.0.1"
+open_browser = true
 """
 
 
@@ -135,6 +140,13 @@ class LoggingCfg:
 
 
 @dataclass
+class WebCfg:
+    port: int = 8765
+    host: str = "127.0.0.1"
+    open_browser: bool = True
+
+
+@dataclass
 class Config:
     triggers: TriggersCfg = field(default_factory=TriggersCfg)
     whisper: WhisperCfg = field(default_factory=WhisperCfg)
@@ -144,6 +156,7 @@ class Config:
     session: SessionCfg = field(default_factory=SessionCfg)
     ui: UiCfg = field(default_factory=UiCfg)
     logging: LoggingCfg = field(default_factory=LoggingCfg)
+    web: WebCfg = field(default_factory=WebCfg)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Config":
