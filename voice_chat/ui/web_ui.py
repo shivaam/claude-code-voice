@@ -25,12 +25,27 @@ class WebUI:
         self.ws = ws
 
     def _send(self, msg: dict) -> None:
-        """Send a JSON message. Fire-and-forget from sync context."""
+        """Send a JSON message. Fire-and-forget from sync context.
+
+        Attaches a done-callback so send failures (WS closed, disconnect)
+        are logged instead of being lost as asyncio's "Task exception was
+        never retrieved" warning.
+        """
         try:
             loop = asyncio.get_running_loop()
-            loop.create_task(self.ws.send_json(msg))
         except RuntimeError:
             log.warning("[ui-web] no running loop, dropping message: %s", msg.get("type"))
+            return
+
+        task = loop.create_task(self.ws.send_json(msg))
+        msg_type = msg.get("type", "?")
+
+        def _on_done(t: asyncio.Task) -> None:
+            exc = t.exception()
+            if exc is not None:
+                log.info("[ui-web] send failed for %r: %s", msg_type, exc)
+
+        task.add_done_callback(_on_done)
 
     def start(self) -> None:
         self._send({"type": "state", "state": "IDLE"})
