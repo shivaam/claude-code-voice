@@ -216,20 +216,56 @@ class SessionManager:
         return ""
 
     def _read_cwd_for_uuid(self, uuid: str) -> str:
-        """Find the JSONL for this uuid and extract its 'cwd' field.
+        """Find the JSONL for this uuid and return the cwd to spawn
+        `claude --resume` from.
 
-        Claude Code writes 'cwd' on most message records. We scan from the top
-        and return the first one we find. Falls back to decoding the project
-        dir name if no cwd field exists in the file.
+        IMPORTANT: prefer the **project directory** (filesystem location of
+        the JSONL file) over the 'cwd' field written inside the JSONL. The
+        two can disagree in fork scenarios — Claude Code indexes sessions
+        by the project dir (cwd at fork-time), but the messages inside a
+        forked session may still carry the parent's cwd field. `claude
+        --resume` resolves sessions by project dir, so that's what we must
+        match.
+
+        Strategy:
+          1. Locate the JSONL via _iter_sessions
+          2. Try to decode the project dir name to a real filesystem path
+             (handles dashes in directory names via filesystem probing)
+          3. If decoding fails (directory no longer exists), fall back to
+             the cwd field written inside the JSONL
         """
         for info in self._iter_sessions():
             if info.uuid != uuid:
                 continue
-            cwd = self._read_cwd_from_jsonl(info.path)
-            if cwd:
-                return cwd
-            # Fallback: decode the project dir name (best-effort)
-            return self._decode_project_dir(info.project_dir)
+
+            # Primary: decode the project dir name. Most reliable because
+            # it's what `claude --resume` uses for session resolution.
+            decoded = self._decode_project_dir(info.project_dir)
+            if decoded:
+                log.debug(
+                    "[session] resolved cwd from project_dir: %r -> %r",
+                    info.project_dir,
+                    decoded,
+                )
+                return decoded
+
+            # Fallback: read cwd from the JSONL messages
+            cwd_in_jsonl = self._read_cwd_from_jsonl(info.path)
+            if cwd_in_jsonl:
+                log.warning(
+                    "[session] project dir %r not on filesystem; falling "
+                    "back to cwd from JSONL: %r",
+                    info.project_dir,
+                    cwd_in_jsonl,
+                )
+                return cwd_in_jsonl
+
+            log.error(
+                "[session] could not determine cwd for session %s "
+                "(project_dir=%r)",
+                uuid,
+                info.project_dir,
+            )
         return ""
 
     def _read_cwd_from_jsonl(self, jsonl: Path) -> str:
@@ -248,16 +284,50 @@ class SessionManager:
 
     @staticmethod
     def _decode_project_dir(encoded: str) -> str:
-        """Best-effort decode of a project dir name like
-        '-Users-me-workspace-airflow' -> '/Users/me/workspace/airflow'.
+        """Decode a Claude Code project dir name back to a filesystem path.
 
-        Ambiguous when directory names themselves contain dashes
-        (e.g. 'airflow-fork' becomes indistinguishable from 'airflow/fork').
-        Used only as fallback when the JSONL has no 'cwd' field.
+        Claude Code encodes the cwd by replacing ``/`` with ``-``, producing
+        e.g. ``-Users-me-workspace-airflow-task-sdk``. Decoding is ambiguous
+        when directory names themselves contain dashes, so we probe the
+        filesystem: try every possible splitting of the dash-separated
+        parts into segments and return the first one that is a real
+        directory. Prefer MORE splits (simpler paths) over fewer to match
+        the common case.
+
+        Returns an empty string if no matching directory exists.
         """
         if not encoded.startswith("-"):
             return ""
-        return "/" + encoded[1:].replace("-", "/")
+
+        parts = encoded[1:].split("-")
+        n = len(parts)
+        if n == 0:
+            return ""
+
+        # Enumerate all 2^(n-1) ways to group adjacent parts. A bit=0 means
+        # "parts[i] and parts[i+1] are separate segments"; bit=1 means "they
+        # are joined by a dash within the same segment".
+        # Prefer fewer merges (bit count) — i.e. start with the fully-split
+        # path and only reach for merged variants if it doesn't exist.
+        candidates: list[tuple[int, str]] = []
+        for mask in range(2 ** (n - 1)):
+            segments: list[str] = [parts[0]]
+            for i in range(n - 1):
+                if mask & (1 << i):
+                    segments[-1] = segments[-1] + "-" + parts[i + 1]
+                else:
+                    segments.append(parts[i + 1])
+            candidate = "/" + "/".join(segments)
+            merge_count = bin(mask).count("1")
+            candidates.append((merge_count, candidate))
+
+        # Sort by merge count ascending (prefer simple splits)
+        candidates.sort(key=lambda t: t[0])
+        from pathlib import Path as _Path
+        for _, candidate in candidates:
+            if _Path(candidate).is_dir():
+                return candidate
+        return ""
 
     def _resolve_from_pointer(self) -> str:
         if not self.pointer_path.exists():
