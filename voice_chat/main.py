@@ -404,6 +404,20 @@ async def async_main() -> int:
         audio_capture=audio_capture,
     )
 
+    # PRE-WARM the STT model BEFORE Textual takes over the terminal.
+    # Textual's raw/alternate-screen mode changes file descriptor state,
+    # which breaks huggingface_hub's internal subprocess calls (used for
+    # cache validation on every mlx_whisper.transcribe() call). Once the
+    # model is loaded into memory here, the worker's run() sees _loaded=True
+    # and skips the load/warm step entirely — no more FD issues.
+    if hasattr(transcriber, '_load_model') and hasattr(transcriber, '_warm_model'):
+        print("loading STT model (one moment)...", file=sys.stderr)
+        await loop.run_in_executor(cpu_pool, transcriber._load_model)
+        try:
+            await loop.run_in_executor(cpu_pool, transcriber._warm_model)
+        except Exception as e:
+            log.warning("pre-warmup failed (%s); will retry inside worker", e)
+
     # Show Claude's last message so the user has context for what was said
     # last (useful when resuming a conversation from hours/days ago).
     last_msg = session_mgr.last_assistant_message(session_id)
@@ -417,6 +431,12 @@ async def async_main() -> int:
 
     async def _run_voice_workers():
         """Start audio → transcriber → conversation loop. Runs until cancelled."""
+        # Prevent huggingface_hub from spawning subprocesses for cache
+        # validation while Textual owns the terminal (FD breakage).
+        # The model is already loaded in memory from the pre-warmup above.
+        import os
+        os.environ["HF_HUB_OFFLINE"] = "1"
+
         await _show_last_message()
         audio_capture.start()
         trans_task = asyncio.create_task(transcriber.run())
