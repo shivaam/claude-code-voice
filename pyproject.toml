@@ -12,6 +12,7 @@ dependencies = [
     "mistune>=3.0.0",
     "rich>=13.7.0",
     "kokoro-onnx>=0.3.0",
+    "textual>=3.0.0",
 ]
 
 [project.optional-dependencies]

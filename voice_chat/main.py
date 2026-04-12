@@ -404,48 +404,74 @@ async def async_main() -> int:
         audio_capture=audio_capture,
     )
 
-    ui.start()
-    print(f"voice-chat ready. Resuming session {session_id[:8]}…", file=sys.stderr)
-
     # Show Claude's last message so the user has context for what was said
     # last (useful when resuming a conversation from hours/days ago).
     last_msg = session_mgr.last_assistant_message(session_id)
-    if last_msg:
-        parsed_last = parse_response(last_msg)
-        for cb in parsed_last.code_blocks:
-            ui.show_code_block(cb.language, cb.code)
-        # Show the full narration — rich wraps long text on its own.
-        ui.commit_claude_turn(parsed_last.narration)
 
-    audio_capture.start()
-    trans_task = asyncio.create_task(transcriber.run())
-    driver_task = asyncio.create_task(loop_driver.run())
+    async def _show_last_message():
+        if last_msg:
+            parsed_last = parse_response(last_msg)
+            for cb in parsed_last.code_blocks:
+                ui.show_code_block(cb.language, cb.code)
+            ui.commit_claude_turn(parsed_last.narration)
 
-    stop_event = asyncio.Event()
-
-    def on_signal():
-        stop_event.set()
-
-    for sig in (signal.SIGINT, signal.SIGTERM):
+    async def _run_voice_workers():
+        """Start audio → transcriber → conversation loop. Runs until cancelled."""
+        await _show_last_message()
+        audio_capture.start()
+        trans_task = asyncio.create_task(transcriber.run())
+        driver_task = asyncio.create_task(loop_driver.run())
         try:
-            loop.add_signal_handler(sig, on_signal)
-        except NotImplementedError:
-            # Windows / some containers
+            await asyncio.Event().wait()  # run forever until cancelled
+        except asyncio.CancelledError:
             pass
+        finally:
+            driver_task.cancel()
+            trans_task.cancel()
+            audio_capture.stop()
+            for t in (driver_task, trans_task):
+                try:
+                    await t
+                except (asyncio.CancelledError, Exception):
+                    pass
+            cpu_pool.shutdown(wait=False, cancel_futures=True)
 
-    try:
-        await stop_event.wait()
-    finally:
-        driver_task.cancel()
-        trans_task.cancel()
-        audio_capture.stop()
-        ui.stop()
-        for t in (driver_task, trans_task):
+    # Route based on UI backend type. Textual owns the event loop and
+    # manages its own Ctrl+C handling; rich-live uses a plain stop_event.
+    from voice_chat.ui.textual_ui import TextualUI
+    if isinstance(ui, TextualUI):
+        print(
+            f"voice-chat ready. Resuming session {session_id[:8]}…",
+            file=sys.stderr,
+        )
+        await ui.run_app(lambda app: _run_voice_workers())
+    else:
+        ui.start()
+        print(
+            f"voice-chat ready. Resuming session {session_id[:8]}…",
+            file=sys.stderr,
+        )
+        stop_event = asyncio.Event()
+
+        def on_signal():
+            stop_event.set()
+
+        for sig in (signal.SIGINT, signal.SIGTERM):
             try:
-                await t
+                loop.add_signal_handler(sig, on_signal)
+            except NotImplementedError:
+                pass
+
+        worker_task = asyncio.create_task(_run_voice_workers())
+        try:
+            await stop_event.wait()
+        finally:
+            worker_task.cancel()
+            try:
+                await worker_task
             except (asyncio.CancelledError, Exception):
                 pass
-        cpu_pool.shutdown(wait=False, cancel_futures=True)
+            ui.stop()
 
     return 0
 
