@@ -162,8 +162,10 @@ class VoiceChatApp(App):
 
     def set_state(self, state: State) -> None:
         self._state = state
-        style, title = _STATE_STYLES.get(state, ("white", f"voice-chat — {state.name}"))
-        self.title = title
+        # Don't set self.title here — App.title is a Textual reactive
+        # property. Setting it from the worker thread triggers a reactive
+        # update on the wrong thread → RuntimeError. _refresh_title sets
+        # it from the correct thread via _safe_call.
         self._safe_call(self._refresh_title)
 
     def _refresh_title(self) -> None:
