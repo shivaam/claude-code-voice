@@ -99,11 +99,14 @@ class VoiceChatApp(App):
         Binding("pagedown", "scroll_down", "Scroll Down", show=False),
     ]
 
-    def __init__(self) -> None:
+    def __init__(self, workers_factory=None) -> None:
         super().__init__()
         self._state = State.IDLE
         self._current_user_draft = ""
         self._draft_line_count = 0
+        # Callable that returns an awaitable — launched as a Textual worker
+        # from on_mount. Set by TextualUI.run_app() before run_async().
+        self._workers_factory = workers_factory
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=False)
@@ -128,6 +131,15 @@ class VoiceChatApp(App):
         self.title = "voice-chat — IDLE"
         self._conversation = self.query_one("#conversation", RichLog)
         self._error_log = self.query_one("#error-banner", RichLog)
+        # Launch the voice workers (audio, transcriber, conversation loop)
+        # as a Textual worker so they share the event loop with the app.
+        if self._workers_factory is not None:
+            log.debug("[ui] launching voice workers from on_mount")
+            self.run_worker(
+                self._workers_factory(),
+                exclusive=True,
+                name="voice-workers",
+            )
 
     # ---- UIBackend protocol implementation ----
 
@@ -307,18 +319,9 @@ class TextualUI:
 
             await textual_ui.run_app(start_workers)
         """
-        # Register the workers coroutine as a Textual @work-style worker
-        # that starts when the app mounts
-        original_on_mount = self._app.on_mount
-
-        def patched_on_mount() -> None:
-            original_on_mount()
-            self._app.run_worker(
-                workers_coro(self._app),
-                exclusive=True,
-                name="voice-workers",
-            )
-
-        self._app.on_mount = patched_on_mount  # type: ignore[assignment]
-
+        # Set the factory that on_mount() will call to start workers.
+        # We don't monkey-patch on_mount — Textual resolves event handlers
+        # from the class, not the instance, so monkey-patching is silently
+        # ignored.
+        self._app._workers_factory = lambda: workers_coro(self._app)
         await self._app.run_async()
