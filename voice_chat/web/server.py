@@ -29,6 +29,9 @@ log = logging.getLogger(__name__)
 
 app = FastAPI(title="voice-chat")
 
+from voice_chat.web.practice import router as practice_router
+app.include_router(practice_router)
+
 # Serve the React build from web/dist/ (production)
 STATIC_DIR = Path(__file__).resolve().parent.parent.parent / "web" / "dist"
 if STATIC_DIR.is_dir():

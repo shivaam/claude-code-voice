@@ -3,6 +3,7 @@ import { Settings as SettingsIcon } from 'lucide-react'
 import { ConversationLog } from './components/ConversationLog'
 import { InputBar } from './components/InputBar'
 import { SettingsModal } from './components/SettingsModal'
+import { PracticePanel } from './components/PracticePanel'
 import { useVoiceSession } from './hooks/useVoiceSession'
 import type { SessionInfo } from './types'
 
@@ -44,7 +45,7 @@ function SessionPicker({ onSelect }: { onSelect: (id: string) => void }) {
 function VoiceSession({ sessionId, onBack }: { sessionId: string; onBack: () => void }) {
   const { state, entries, draft, error, sendText } = useVoiceSession(sessionId)
   const [showSettings, setShowSettings] = useState(false)
-  const [, setShowPractice] = useState<{ commit: string; interrupt: string; fuzzy_max_edits: number } | null>(null)
+  const [showPractice, setShowPractice] = useState<{ commit: string; interrupt: string; fuzzy_max_edits: number } | null>(null)
 
   const stateClass =
     state === 'LISTENING' ? 'listening' :
@@ -95,10 +96,15 @@ function VoiceSession({ sessionId, onBack }: { sessionId: string; onBack: () => 
         <SettingsModal
           onClose={() => setShowSettings(false)}
           onOpenPractice={(t) => {
-            console.log('practice requested for', t)
+            setShowSettings(false)
             setShowPractice(t)
-            alert('Practice mode ships in the next update')
           }}
+        />
+      )}
+      {showPractice && (
+        <PracticePanel
+          triggers={showPractice}
+          onClose={() => setShowPractice(null)}
         />
       )}
     </div>

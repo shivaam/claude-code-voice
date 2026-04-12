@@ -180,3 +180,32 @@ class KeywordWatcher:
                 )
                 words_to_remove = 0
         return result
+
+
+def fuzzy_match_distance(text: str, phrase: str) -> int:
+    """Return the Levenshtein distance between the tail of ``text`` and
+    ``phrase``, after normalizing both (lowercase, punctuation-stripped,
+    whitespace-collapsed).
+
+    The "tail" is the last N words of ``text``, where N = word count of
+    ``phrase``. This mirrors the matcher's commit-phrase check.
+
+    Returns a large sentinel (999) if ``text`` has fewer words than
+    ``phrase``.
+
+    Used by the practice mode to show users how close their utterance was
+    to each trigger phrase without having to run the full matcher.
+    """
+    from rapidfuzz.distance import Levenshtein
+    text_norm = _normalize(text)
+    phrase_norm = _normalize(phrase)
+    if not text_norm or not phrase_norm:
+        return 999
+    text_words = text_norm.split()
+    phrase_words = phrase_norm.split()
+    n = len(phrase_words)
+    if len(text_words) < n:
+        return 999
+    candidate = " ".join(text_words[-n:])
+    target = " ".join(phrase_words)
+    return Levenshtein.distance(candidate, target)
