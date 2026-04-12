@@ -48,7 +48,7 @@ from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import VerticalScroll
-from textual.widgets import Footer, Header, RichLog
+from textual.widgets import Footer, Header, RichLog, Static
 
 from voice_chat.state import State
 
@@ -77,6 +77,13 @@ class VoiceChatApp(App):
         border: solid $primary;
         padding: 0 1;
         scrollbar-size: 1 1;
+    }
+
+    #draft {
+        height: auto;
+        max-height: 4;
+        padding: 0 1;
+        color: green 30%;
     }
 
     #error-banner {
@@ -118,6 +125,10 @@ class VoiceChatApp(App):
             max_lines=2000,
             id="conversation",
         )
+        # Live draft — a Static widget that updates in place (no accumulation).
+        # Separate from RichLog because RichLog.lines.pop() doesn't trigger
+        # proper re-renders, causing the "a, a b, a b c" repetition bug.
+        yield Static("", id="draft")
         # Error banner — hidden by default, shown via add_class("visible")
         yield RichLog(
             highlight=False,
@@ -131,6 +142,7 @@ class VoiceChatApp(App):
     def on_mount(self) -> None:
         self.title = "voice-chat — IDLE"
         self._conversation = self.query_one("#conversation", RichLog)
+        self._draft = self.query_one("#draft", Static)
         self._error_log = self.query_one("#error-banner", RichLog)
         # Launch the voice workers (audio, transcriber, conversation loop)
         # as a Textual worker so they share the event loop with the app.
@@ -173,30 +185,23 @@ class VoiceChatApp(App):
         self.title = title
 
     def update_user_draft(self, text: str) -> None:
-        """Show live-updating user transcript in dim italic at the bottom."""
+        """Show live-updating user transcript in dim italic.
+
+        Uses a separate Static widget (not RichLog) so it replaces in place
+        on every update instead of appending a new line each time.
+        """
         self._current_user_draft = text
         self._safe_call(self._render_draft)
 
     def _render_draft(self) -> None:
-        conv = self._conversation
-        # Remove previous draft lines
-        for _ in range(self._draft_line_count):
-            try:
-                conv.lines.pop()
-                conv.virtual_size = conv.get_content_height(
-                    conv.size, conv.virtual_size, conv.size.width
-                )
-            except (IndexError, Exception):
-                break
-        self._draft_line_count = 0
-
         if self._current_user_draft:
             draft = Text("You: ", style="bold green dim") + Text(
                 self._current_user_draft, style="green dim italic"
             )
-            conv.write(draft)
-            self._draft_line_count = 1
-        conv.scroll_end(animate=False)
+            self._draft.update(draft)
+        else:
+            self._draft.update("")
+        self._conversation.scroll_end(animate=False)
 
     def commit_user_turn(self, text: str) -> None:
         if not text.strip():
@@ -205,19 +210,12 @@ class VoiceChatApp(App):
         self._safe_call(self._write_user_turn, text)
 
     def _write_user_turn(self, text: str) -> None:
-        conv = self._conversation
-        # Remove draft lines
-        for _ in range(self._draft_line_count):
-            try:
-                conv.lines.pop()
-            except (IndexError, Exception):
-                break
-        self._draft_line_count = 0
-        # Write committed turn
+        # Clear the draft widget — the committed text goes into RichLog
+        self._draft.update("")
         turn = Text("You: ", style="bold green") + Text(text, style="green")
-        conv.write(turn)
-        conv.write(Text(""))  # spacer
-        conv.scroll_end(animate=False)
+        self._conversation.write(turn)
+        self._conversation.write(Text(""))  # spacer
+        self._conversation.scroll_end(animate=False)
 
     def commit_claude_turn(self, text: str) -> None:
         if not text.strip():
