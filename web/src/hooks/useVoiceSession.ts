@@ -14,38 +14,43 @@ export function useVoiceSession(sessionId: string) {
   const wsRef = useRef<WebSocket | null>(null)
   const audioCtxRef = useRef<AudioContext | null>(null)
 
-  // TTS playback state
-  const ttsQueueRef = useRef<Float32Array[]>([])
+  // TTS playback state.
+  //
+  // We schedule each chunk back-to-back on the AudioContext timeline using
+  // source.start(t), where t is the exact time the previous chunk ends. This
+  // gives gap-free, sample-accurate playback — no jitter from awaiting
+  // onended between chunks. The scheduling reference is ctx.currentTime
+  // (forward-clamped so we never try to schedule in the past).
   const ttsSampleRateRef = useRef(24000)
-  const ttsPlayingRef = useRef(false)
+  const ttsNextStartRef = useRef(0)
 
   const { start: startMic, stop: stopMic } = useAudioCapture()
 
-  // TTS audio playback
-  const playTTSQueue = useCallback(async () => {
-    if (ttsPlayingRef.current) return
-    ttsPlayingRef.current = true
-
+  // Enqueue one TTS chunk for playback. Called synchronously per WS frame —
+  // the actual audio playback happens on the AudioContext's timeline, so
+  // this returns immediately after scheduling.
+  const enqueueTTSChunk = useCallback((samples: Float32Array) => {
     if (!audioCtxRef.current) {
       audioCtxRef.current = new AudioContext({ sampleRate: ttsSampleRateRef.current })
     }
     const ctx = audioCtxRef.current
-
-    while (ttsQueueRef.current.length > 0) {
-      const samples = ttsQueueRef.current.shift()!
-      const buffer = ctx.createBuffer(1, samples.length, ttsSampleRateRef.current)
-      buffer.getChannelData(0).set(samples)
-      const source = ctx.createBufferSource()
-      source.buffer = buffer
-      source.connect(ctx.destination)
-
-      await new Promise<void>(resolve => {
-        source.onended = () => resolve()
-        source.start()
-      })
+    // Resume the context if it was suspended (some browsers require user
+    // gesture; this is a no-op once resumed).
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => { /* ignore */ })
     }
 
-    ttsPlayingRef.current = false
+    const buffer = ctx.createBuffer(1, samples.length, ttsSampleRateRef.current)
+    buffer.getChannelData(0).set(samples)
+    const source = ctx.createBufferSource()
+    source.buffer = buffer
+    source.connect(ctx.destination)
+
+    // Schedule: start at either currentTime (if we've fallen behind) or at
+    // the end of the previously scheduled chunk (gap-free playback).
+    const startTime = Math.max(ctx.currentTime, ttsNextStartRef.current)
+    source.start(startTime)
+    ttsNextStartRef.current = startTime + samples.length / ttsSampleRateRef.current
   }, [])
 
   // Connect WebSocket
@@ -64,12 +69,8 @@ export function useVoiceSession(sessionId: string) {
 
     ws.onmessage = (event) => {
       if (event.data instanceof ArrayBuffer) {
-        // Binary = TTS audio chunk
-        const samples = new Float32Array(event.data)
-        ttsQueueRef.current.push(samples)
-        if (!ttsPlayingRef.current) {
-          playTTSQueue()
-        }
+        // Binary = TTS audio chunk. Schedule immediately on AudioContext timeline.
+        enqueueTTSChunk(new Float32Array(event.data))
         return
       }
 
@@ -102,7 +103,10 @@ export function useVoiceSession(sessionId: string) {
           break
         case 'tts_start':
           ttsSampleRateRef.current = msg.sample_rate
-          ttsQueueRef.current = []
+          // Reset scheduling reference so the new stream starts fresh at
+          // currentTime (not stacked after a stale nextStart from a long-ago
+          // stream).
+          ttsNextStartRef.current = 0
           break
         case 'tts_end':
           break
