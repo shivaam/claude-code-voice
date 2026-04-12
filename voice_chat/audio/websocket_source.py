@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 class WebSocketAudioSource:
     """Receives audio from browser, pushes AudioChunks to the pipeline."""
 
-    def __init__(self, ws: WebSocket, chunk_queue: asyncio.Queue) -> None:
+    def __init__(self, ws: WebSocket, chunk_queue: asyncio.Queue[AudioChunk]) -> None:
         self.ws = ws
         self.chunk_queue = chunk_queue
         self._running = False
@@ -34,6 +34,13 @@ class WebSocketAudioSource:
         log.info("[audio-ws] started")
 
     def stop(self) -> None:
+        """Signal the receive loop to stop.
+
+        Note: stop() alone does not unblock a pending ``ws.receive_bytes()``.
+        If the receive loop is currently awaiting a frame, the caller must
+        ``task.cancel()`` the receive_loop task to unblock it. This matches
+        the pattern in ``voice_chat/web/server.py``'s cleanup path.
+        """
         self._running = False
         log.info("[audio-ws] stopped")
 
@@ -60,14 +67,17 @@ class WebSocketAudioSource:
                 # Convert to int16 for pipeline compatibility
                 pcm_int16 = (pcm_f32 * 32768).clip(-32768, 32767).astype(np.int16)
 
+                # captured_at = frame-arrival wall-clock time. The browser
+                # AudioWorklet buffers are short (~tens of ms), so this is
+                # close enough to "end of audio" for echo suppression.
                 chunk = AudioChunk(pcm=pcm_int16, captured_at=time.time())
                 try:
                     self.chunk_queue.put_nowait(chunk)
                 except asyncio.QueueFull:
                     log.warning("[audio-ws] queue full, dropping chunk")
-        except WebSocketDisconnect:
+        except (WebSocketDisconnect, ConnectionError):
             log.info("[audio-ws] WebSocket disconnected")
-        except Exception as e:
-            log.error("[audio-ws] receive error: %s", e)
+        except Exception:
+            log.exception("[audio-ws] receive error")
         finally:
             self._running = False
