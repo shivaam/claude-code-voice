@@ -382,6 +382,49 @@ open_browser = true
 | Test end-to-end | 2 | all of the above |
 | **Total** | **~15 hours** | |
 
+## Content ingestion
+
+### Import existing Claude Code conversations
+
+The app reads JSONL session files from `~/.claude/projects/` (same path
+SessionManager already scans). Beyond resuming via voice, imported
+sessions are parsed into structured learning sessions:
+
+- **Chapter detection** — scan for structural markers (headings, numbered
+  sections, "Chapter N" patterns) in assistant messages. The TypeScript
+  SDK session has 7+ chapters with tutorials and experiments already
+  structured. Surface these as navigable sections in review mode.
+- **Misconception extraction** — find turns where the user was wrong and
+  Claude corrected them. These become high-priority flashcard sources.
+- **Key insight extraction** — find turns where the user had a breakthrough
+  ("oh! so it means..."). These become review highlights.
+- **Retroactive flashcard generation** — send the transcript to Claude
+  with the flashcard-generation prompt. Works on any existing session,
+  not just new ones.
+
+### Reference material folder
+
+```toml
+[learning]
+materials = "~/workspace/airflow-task-sdk/learning/"
+```
+
+Point the app at a folder of markdown, text, or code files. During voice
+sessions, these are loaded as additional context for Claude (via
+`--append-system-prompt` or injected into the user message). This means:
+
+- Lesson plans and tutorials become the tutor's "textbook"
+- Your own notes from prior sessions become context for new sessions
+- Code files from your project become examples Claude can reference
+- The loop closes: learn via text → review via voice → quiz via
+  flashcards → Claude references your notes in future sessions
+
+Implementation: read `.md` and `.txt` files from the configured folder,
+concatenate them (with file-name headers), truncate to fit context
+budget, pass as part of the system prompt. For large folders, use a
+simple TF-IDF or embedding-based retrieval to pick the most relevant
+files for the current topic.
+
 ## Open questions
 
 1. **Should VAD run in the browser or backend?** Browser-side (AudioWorklet energy threshold) reduces bandwidth. Backend-side (silero-VAD) is more accurate and reuses existing code. Recommendation: start with backend VAD, optimize to browser-side later if bandwidth is an issue on localhost (it won't be).
