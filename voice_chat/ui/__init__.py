@@ -25,6 +25,14 @@ def create_ui(cfg: UiCfg) -> UIBackend:
     """
     backend = getattr(cfg, "backend", "textual")
 
+    if backend == "web":
+        # WebUI is created per-session in web/server.py, not via factory.
+        # This branch exists only for completeness; the factory is not
+        # called in the web path.
+        log.warning("[ui] 'web' backend must be created per-session; use server.py")
+        from voice_chat.ui.rich_live import RichLiveUI
+        return RichLiveUI()
+
     if backend == "textual":
         try:
             from voice_chat.ui.textual_ui import TextualUI
@@ -39,7 +47,7 @@ def create_ui(cfg: UiCfg) -> UIBackend:
             )
             # fall through to rich-live
 
-    if backend not in ("rich-live", "textual"):
+    if backend not in ("rich-live", "textual", "web"):
         log.warning("[ui] unknown backend %r; using rich-live", backend)
 
     from voice_chat.ui.rich_live import RichLiveUI
