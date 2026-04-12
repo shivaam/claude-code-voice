@@ -31,7 +31,7 @@ export function ConversationLog({ entries, draft }: Props) {
       onScroll={handleScroll}
       className="flex-1 overflow-y-auto px-8 py-8"
     >
-      <div className="max-w-3xl mx-auto space-y-8">
+      <div className="max-w-5xl mx-auto space-y-8">
         {entries.map(entry => {
           if (entry.role === 'code') {
             return <CodeBlock key={entry.id} language={entry.language || ''} code={entry.text} />

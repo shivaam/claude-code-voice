@@ -29,7 +29,7 @@ export function InputBar({ state, onSend }: Props) {
 
   return (
     <div className="px-8 py-4">
-      <div className="max-w-3xl mx-auto">
+      <div className="max-w-5xl mx-auto">
         <input
           type="text"
           value={text}

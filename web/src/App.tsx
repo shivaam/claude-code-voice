@@ -37,7 +37,7 @@ function SessionPicker({ onSelect }: { onSelect: (id: string) => void }) {
   }
 
   return (
-    <div className="max-w-3xl mx-auto w-full px-8 py-16">
+    <div className="max-w-5xl mx-auto w-full px-8 py-16">
       <h1 className="text-4xl font-semibold tracking-tight text-[var(--text)] mb-2">
         voice-chat
       </h1>
