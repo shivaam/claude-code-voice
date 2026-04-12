@@ -141,13 +141,29 @@ class VoiceChatApp(App):
                 name="voice-workers",
             )
 
+    # ---- Thread-safe dispatch ----
+
+    def _safe_call(self, method, *args) -> None:
+        """Call *method* from any thread — works from the app thread (async
+        workers sharing the event loop) and from external threads (PortAudio
+        callback, CPU thread pool via run_in_executor).
+
+        ``call_from_thread`` raises RuntimeError if called from the app's
+        own thread. In that case we fall back to a direct call since we're
+        already on the right thread.
+        """
+        try:
+            self.call_from_thread(method, *args)
+        except RuntimeError:
+            method(*args)
+
     # ---- UIBackend protocol implementation ----
 
     def set_state(self, state: State) -> None:
         self._state = state
         style, title = _STATE_STYLES.get(state, ("white", f"voice-chat — {state.name}"))
         self.title = title
-        self.call_from_thread(self._refresh_title)
+        self._safe_call(self._refresh_title)
 
     def _refresh_title(self) -> None:
         _, title = _STATE_STYLES.get(self._state, ("white", f"voice-chat — {self._state.name}"))
@@ -156,7 +172,7 @@ class VoiceChatApp(App):
     def update_user_draft(self, text: str) -> None:
         """Show live-updating user transcript in dim italic at the bottom."""
         self._current_user_draft = text
-        self.call_from_thread(self._render_draft)
+        self._safe_call(self._render_draft)
 
     def _render_draft(self) -> None:
         conv = self._conversation
@@ -183,7 +199,7 @@ class VoiceChatApp(App):
         if not text.strip():
             return
         self._current_user_draft = ""
-        self.call_from_thread(self._write_user_turn, text)
+        self._safe_call(self._write_user_turn, text)
 
     def _write_user_turn(self, text: str) -> None:
         conv = self._conversation
@@ -203,7 +219,7 @@ class VoiceChatApp(App):
     def commit_claude_turn(self, text: str) -> None:
         if not text.strip():
             return
-        self.call_from_thread(self._write_claude_turn, text)
+        self._safe_call(self._write_claude_turn, text)
 
     def _write_claude_turn(self, text: str) -> None:
         turn = Text("Claude: ", style="bold cyan") + Text(text, style="cyan")
@@ -212,7 +228,7 @@ class VoiceChatApp(App):
         self._conversation.scroll_end(animate=False)
 
     def show_code_block(self, language: str, code: str) -> None:
-        self.call_from_thread(self._write_code_block, language, code)
+        self._safe_call(self._write_code_block, language, code)
 
     def _write_code_block(self, language: str, code: str) -> None:
         syntax = Syntax(
@@ -226,7 +242,7 @@ class VoiceChatApp(App):
         self._conversation.scroll_end(animate=False)
 
     def show_error(self, message: str) -> None:
-        self.call_from_thread(self._write_error, message)
+        self._safe_call(self._write_error, message)
 
     def _write_error(self, message: str) -> None:
         self._error_log.clear()
@@ -236,7 +252,7 @@ class VoiceChatApp(App):
         self._error_log.add_class("visible")
 
     def clear_error(self) -> None:
-        self.call_from_thread(self._clear_error_inner)
+        self._safe_call(self._clear_error_inner)
 
     def _clear_error_inner(self) -> None:
         self._error_log.remove_class("visible")
