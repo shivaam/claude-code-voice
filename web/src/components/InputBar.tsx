@@ -1,4 +1,5 @@
 import { useState, useCallback } from 'react'
+import { Input } from '@/components/ui/input'
 
 interface Props {
   state: string
@@ -22,21 +23,21 @@ export function InputBar({ state, onSend }: Props) {
   }
 
   const placeholder =
-    state === 'LISTENING' ? 'speak, then say the commit phrase' :
+    state === 'LISTENING' ? 'speak, then say the commit phrase to send' :
     state === 'SENDING'   ? 'thinking…' :
-    state === 'SPEAKING'  ? 'speaking — interrupt phrase to cut' :
-                            'type a message'
+    state === 'SPEAKING'  ? 'interrupt phrase to cut claude off' :
+                            'type a message, or speak'
 
   return (
-    <div className="px-8 py-4">
+    <div className="border-t border-border/50 px-6 py-4">
       <div className="max-w-5xl mx-auto">
-        <input
+        <Input
           type="text"
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
-          className="w-full bg-transparent text-[15px] text-[var(--text)] placeholder:text-[var(--text-dim)] outline-none border-t border-[var(--border)] pt-4"
+          className="bg-transparent border-0 shadow-none h-10 text-[15px] px-0 focus-visible:ring-0"
         />
       </div>
     </div>

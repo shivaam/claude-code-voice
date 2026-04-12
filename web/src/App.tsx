@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Settings as SettingsIcon } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { ConversationLog } from './components/ConversationLog'
 import { InputBar } from './components/InputBar'
 import { SettingsModal } from './components/SettingsModal'
@@ -28,39 +29,35 @@ function SessionPicker({ onSelect }: { onSelect: (id: string) => void }) {
       .finally(() => setLoading(false))
   }, [])
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-screen text-sm text-[var(--text-dim)]">
-        Loading…
-      </div>
-    )
-  }
-
   return (
-    <div className="max-w-5xl mx-auto w-full px-8 py-16">
-      <h1 className="text-4xl font-semibold tracking-tight text-[var(--text)] mb-2">
-        voice-chat
-      </h1>
-      <p className="text-[var(--text-dim)] text-sm mb-12">
-        Resume a Claude Code session by voice.
-      </p>
+    <div className="max-w-5xl mx-auto w-full px-10 py-20 flex-1 overflow-y-auto">
+      <div className="mb-12">
+        <h1 className="text-4xl font-semibold tracking-tight mb-2">voice-chat</h1>
+        <p className="text-muted-foreground">Resume a Claude Code session by voice.</p>
+      </div>
 
-      <div className="space-y-1">
+      {loading && <p className="text-muted-foreground text-sm">Loading sessions…</p>}
+
+      {!loading && sessions.length === 0 && (
+        <p className="text-muted-foreground text-sm">No sessions found under ~/.claude/projects/</p>
+      )}
+
+      <div className="space-y-0.5">
         {sessions.map(s => (
           <button
             key={s.uuid}
             onClick={() => onSelect(s.uuid)}
-            className="group w-full text-left py-3 px-4 -mx-4 rounded-md hover:bg-[color-mix(in_srgb,var(--accent)_6%,transparent)] transition-colors"
+            className="group w-full text-left py-4 px-4 -mx-4 rounded-md hover:bg-accent transition-colors"
           >
-            <div className="flex items-baseline justify-between gap-4 mb-0.5">
-              <span className="text-[11px] font-mono text-[var(--text-dim)] tracking-wide">
+            <div className="flex items-baseline justify-between gap-4 mb-1">
+              <span className="text-[11px] font-mono text-muted-foreground tracking-wide">
                 {s.uuid.slice(0, 8)}
               </span>
-              <span className="text-[11px] text-[var(--text-dim)] flex-shrink-0">
+              <span className="text-[11px] text-muted-foreground tabular-nums flex-shrink-0">
                 {formatRelative(s.mtime)}
               </span>
             </div>
-            <div className="text-[15px] text-[var(--text)] truncate leading-snug">
+            <div className="text-[15px] text-foreground truncate leading-snug">
               {s.preview}
             </div>
           </button>
@@ -75,8 +72,6 @@ function VoiceSession({ sessionId, onBack }: { sessionId: string; onBack: () => 
   const [showSettings, setShowSettings] = useState(false)
   const [showPractice, setShowPractice] = useState<{ commit: string; interrupt: string; fuzzy_max_edits: number } | null>(null)
 
-  // Pause the main session's mic while practice is open to prevent
-  // double-processing of the user's voice.
   useEffect(() => {
     if (showPractice) pauseMic()
     else resumeMic()
@@ -90,26 +85,25 @@ function VoiceSession({ sessionId, onBack }: { sessionId: string; onBack: () => 
 
   return (
     <div className="flex flex-col h-screen">
-      <header className="flex items-center justify-between px-8 py-4">
-        <button
-          onClick={onBack}
-          className="text-sm text-[var(--text-dim)] hover:text-[var(--text)] transition-colors"
-        >
-          ← back
-        </button>
-        <div className="flex items-center gap-2 text-xs text-[var(--text-dim)]">
+      <header className="flex items-center justify-between px-6 py-3 border-b border-border/50">
+        <Button variant="ghost" size="sm" onClick={onBack} className="gap-1.5 text-muted-foreground">
+          <span className="text-base leading-none">←</span> back
+        </Button>
+        <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
           <span className={`state-dot ${stateClass}`} aria-hidden />
           <span className="tracking-wider uppercase">{state.toLowerCase()}</span>
         </div>
-        <div className="flex items-center gap-3">
-          <button
+        <div className="flex items-center gap-2">
+          <Button
+            variant="ghost"
+            size="icon"
             onClick={() => setShowSettings(true)}
-            className="text-[var(--text-dim)] hover:text-[var(--text)] transition-colors"
+            className="text-muted-foreground"
             aria-label="settings"
           >
             <SettingsIcon size={15} strokeWidth={1.75} />
-          </button>
-          <span className="text-[11px] font-mono text-[var(--text-dim)] tracking-wide">
+          </Button>
+          <span className="text-[11px] font-mono text-muted-foreground tracking-wide px-2">
             {sessionId.slice(0, 8)}
           </span>
         </div>
@@ -118,28 +112,26 @@ function VoiceSession({ sessionId, onBack }: { sessionId: string; onBack: () => 
       <ConversationLog entries={entries} draft={draft} />
 
       {error && (
-        <div className="px-8 py-2 text-xs text-[var(--state-error)] border-t border-[color-mix(in_srgb,var(--state-error)_30%,transparent)]">
+        <div className="px-6 py-2 text-xs text-destructive border-t border-destructive/30 bg-destructive/5">
           {error}
         </div>
       )}
 
       <InputBar state={state} onSend={sendText} />
 
-      {showSettings && (
-        <SettingsModal
-          onClose={() => setShowSettings(false)}
-          onOpenPractice={(t) => {
-            setShowSettings(false)
-            setShowPractice(t)
-          }}
-        />
-      )}
-      {showPractice && (
-        <PracticePanel
-          triggers={showPractice}
-          onClose={() => setShowPractice(null)}
-        />
-      )}
+      <SettingsModal
+        open={showSettings}
+        onOpenChange={setShowSettings}
+        onOpenPractice={(t) => {
+          setShowSettings(false)
+          setShowPractice(t)
+        }}
+      />
+
+      <PracticePanel
+        triggers={showPractice}
+        onOpenChange={(open) => { if (!open) setShowPractice(null) }}
+      />
     </div>
   )
 }

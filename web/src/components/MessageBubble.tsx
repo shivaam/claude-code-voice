@@ -10,15 +10,15 @@ export function MessageBubble({ entry }: Props) {
   const isSystem = entry.role === 'system'
 
   const labelColor =
-    isUser   ? 'var(--user-color)'   :
-    isError  ? 'var(--state-error)'  :
-    isSystem ? 'var(--text-dim)'     :
-               'var(--claude-color)'
+    isUser   ? 'var(--user)'        :
+    isError  ? 'var(--destructive)' :
+    isSystem ? 'var(--muted-foreground)' :
+               'var(--claude)'
 
-  const textColor =
-    isError  ? 'var(--state-error)' :
-    isSystem ? 'var(--text-dim)'    :
-               'var(--text)'
+  const textClass =
+    isError  ? 'text-destructive' :
+    isSystem ? 'text-muted-foreground' :
+               'text-foreground'
 
   const label = isUser ? 'you' : isError ? 'error' : isSystem ? '' : 'claude'
 
@@ -26,16 +26,13 @@ export function MessageBubble({ entry }: Props) {
     <div>
       {label && (
         <div
-          className="text-[11px] uppercase tracking-wider mb-1.5"
+          className="text-[11px] uppercase tracking-wider mb-2 font-medium"
           style={{ color: labelColor }}
         >
           {label}
         </div>
       )}
-      <div
-        className="text-[15px] leading-relaxed whitespace-pre-wrap"
-        style={{ color: textColor }}
-      >
+      <div className={`text-[15px] leading-relaxed whitespace-pre-wrap ${textClass}`}>
         {entry.text}
       </div>
     </div>
