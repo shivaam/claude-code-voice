@@ -1,143 +1,146 @@
-# voice-chat
+# claude-code-voice (`ccvoice`)
 
-A terminal voice interface for Claude Code. Speak your thoughts to an existing Claude Code conversation; hear Claude's responses through text-to-speech. Designed for slow-paced Socratic learning where you think before you speak.
+A voice interface for [Claude Code](https://docs.claude.com/en/docs/claude-code). Open any past session in your browser, **speak your turn**, hear Claude's response. Designed for slow-paced thinking — pause as long as you want, end your turn with a verbal trigger.
 
-## What this is
-
-- Wraps `claude -p --resume SESSION_ID` as a subprocess per turn
-- Uses your existing Claude Pro/Max subscription auth (no API key needed)
-- Whisper STT for voice input, Kokoro TTS for voice output (macOS `say` fallback)
-- Verbal trigger keyword (`tiger go`) to end your turn
-- Verbal interrupt keyword (`tiger stop`) to cut Claude off mid-response
-- Shows live transcripts and extracted code blocks in a rich terminal UI
-
-## Why it exists
-
-Typing hurts your hands. Reading hurts your eyes. You're doing Socratic learning with Claude Code and you want to slow down, think, and speak your thoughts without a keyboard — with thinking pauses of arbitrary length that normal silence-based VAD can't handle.
-
-## Requirements
-
-- macOS (Apple Silicon recommended)
-- Python 3.11+
-- `uv` (`brew install uv`)
-- `claude` CLI installed and authenticated with your Claude Pro/Max subscription
-- A working microphone and speakers
-
-## Install
-
-```bash
-git clone <repo>
-cd voice-chat
-uv venv
-uv pip install -e ".[dev]"
+```
+$ ccvoice
+ccvoice web server at http://127.0.0.1:8765
 ```
 
-### Kokoro TTS model (optional but recommended)
+A browser tab opens, you pick a session, you start talking.
 
-Without Kokoro, the tool falls back to macOS `say`. To use Kokoro:
+## Why
+
+Typing hurts your hands. Reading hurts your eyes. Some thinking is better done out loud — with thinking pauses of arbitrary length that normal silence-based VAD can't handle. `ccvoice` wraps your existing `claude` CLI so the voice loop reuses your Claude Pro/Max subscription auth, and resumes the same `~/.claude/projects/` sessions you already have.
+
+## Three commands to install
+
+You need: macOS (Apple Silicon recommended), Python 3.11+, [`uv`](https://docs.astral.sh/uv/) (`brew install uv`), Node.js (`brew install node`), and the `claude` CLI authenticated.
 
 ```bash
-mkdir -p ~/.cache/kokoro-onnx
-cd ~/.cache/kokoro-onnx
-# Download from https://github.com/thewh1teagle/kokoro-onnx/releases
-# Typical filenames: kokoro-v0_19.onnx and voices-v1_0.bin
+git clone https://github.com/shivaam/claude-code-voice
+cd claude-code-voice
+./scripts/install
 ```
 
-### Whisper model
+The install script:
+1. Verifies prerequisites
+2. Creates a Python venv and installs the package
+3. Builds the React frontend
+4. Optionally downloads the Kokoro TTS model (~350 MB, higher quality than macOS `say`)
 
-The first run downloads `large-v3` (~3 GB) automatically to `~/.cache/huggingface/`. For faster startup and less RAM, set `[whisper] model = "small.en"` in `~/.config/voice-chat/config.toml` — less accurate but ~250 MB and much faster.
+Then:
+
+```bash
+source .venv/bin/activate
+ccvoice
+```
+
+The first run also auto-downloads Whisper (`large-v3`, ~3 GB) and silero-VAD into `~/.cache/`. Switch to `whisper.model = "small.en"` in `~/.config/voice-chat/config.toml` for ~250 MB instead.
+
+## Use
+
+```bash
+ccvoice                                  # browser UI, picker for any recent session
+ccvoice <session-uuid>                   # resume a specific session
+ccvoice <search-term>                    # match against the first user message
+ccvoice --list                           # list 10 recent sessions
+ccvoice --tui                            # terminal UI instead of browser
+ccvoice --no-open                        # start the server but don't auto-open the browser
+```
+
+In the browser:
+
+1. Pick a session from the sidebar (or land on the picker on first launch).
+2. The state strip shows `IDLE` → tap to grant mic → speak. Pause, restart sentences, think out loud.
+3. Say your **commit phrase** (default `tiger go`) — your turn is sent to Claude.
+4. Claude responds; the audio plays through your speakers, code blocks render with syntax highlighting in the conversation log.
+5. Say your **interrupt phrase** (default `tiger stop`) to cut Claude off mid-response and take your turn back.
+6. Settings (gear icon): change trigger phrases, switch between trigger / silence / both commit modes, adjust TTS speed.
 
 ## Configure
 
-Create `~/.config/voice-chat/config.toml` (or let the tool use defaults):
+Defaults live in `~/.config/voice-chat/config.toml` (auto-generated). Common overrides:
 
 ```toml
 [triggers]
 commit = "tiger go"
 interrupt = "tiger stop"
 fuzzy_max_edits = 2
+mode = "trigger"          # "trigger" | "silence" | "both"
+silence_seconds = 15.0    # auto-commit if mode includes "silence"
 
 [whisper]
-model = "large-v3"
+model = "large-v3"        # or "small.en" for faster startup / less RAM
 
 [tts]
-engine = "kokoro"
+engine = "kokoro"         # falls back to macOS `say` if model not downloaded
 voice = "af_bella"
+speed = 1.0
 
 [claude]
-model = "sonnet"
+model = "opus"
+
+[web]
+port = 8765
+host = "127.0.0.1"
+open_browser = true
 ```
 
-See `voice_chat/config.py` for all keys and their defaults.
-
-## Use
-
-```bash
-# List recent Claude Code sessions
-voice-chat --list
-
-# Resume a session by UUID
-voice-chat c2c71047-2307-48a3-89d6-a453445d8cb4
-
-# Resume a session by search term (matches first user message)
-voice-chat airflow
-
-# Resume the last session you used with voice-chat (pointer file)
-voice-chat
-```
-
-Then:
-
-1. The tool starts; a rich terminal UI appears showing state `IDLE`.
-2. Speak your turn — you can pause, think, restart sentences, as long as you want. The state machine shows `LISTENING` while you speak.
-3. Say **`tiger go`** — your transcribed turn gets committed and sent to Claude.
-4. Claude responds; the tool speaks it via TTS. Code blocks appear in the terminal with syntax highlighting.
-5. Say **`tiger stop`** to cut Claude off mid-response and take your turn back.
-6. Ctrl+C to exit.
-
-## Troubleshooting
-
-- **"mic permission denied"** — System Settings → Privacy & Security → Microphone → enable for Terminal (or whatever shell you use).
-- **"silero-vad download failed"** — check `~/.cache/torch/hub/` is writable.
-- **"claude subprocess failed"** — run `claude --version` and `claude -p "test"` to verify the CLI works standalone. The wrapper cannot work if the CLI itself can't.
-- **"kokoro model not found"** — falls back to `say` automatically; download models to `~/.cache/kokoro-onnx/` to enable.
-- **Whisper mishears the trigger** — adjust `[triggers] fuzzy_max_edits` in config (try 3 or 4 for more tolerance), or change the trigger phrase to something more distinctive.
-- **Session UUID not found** — the pointer file references a session that was deleted. Run `voice-chat --list` and pick a new one.
-- **Usage limit reached** — you've hit your Claude Pro/Max usage window. Wait a bit and try again. The tool parses this error and shows a friendly message.
+See [`voice_chat/config.py`](voice_chat/config.py) for every key and its default.
 
 ## Architecture
 
-One Python process. One asyncio event loop. Three cooperating async tasks:
+One Python process, one asyncio event loop, two run modes sharing the same backend:
 
-1. **Audio capture** — `sounddevice` → silero-VAD → `AudioChunk` queue (PortAudio callback thread hands off via `call_soon_threadsafe`)
-2. **Transcriber** — `faster-whisper` runs in a thread pool → `TranscribedSegment` queue
-3. **State machine** — pulls transcribed segments, checks the keyword watcher, drives the five-state FSM (IDLE → LISTENING → SENDING → SPEAKING → INTERRUPTED)
+- **Browser mode** (default) — FastAPI + uvicorn serve the prebuilt React SPA from `web/dist/`. Each WebSocket connection is one voice session: PCM audio in, JSON state events + PCM TTS out.
+- **Terminal mode** (`--tui`) — Textual full-screen UI; the same audio capture / transcriber / state machine pipeline runs in-process.
 
-CPU-heavy ML inference (Whisper, Kokoro) runs in a `ThreadPoolExecutor` via `run_in_executor` so the event loop stays responsive. Each Claude turn spawns a fresh `claude -p` subprocess.
+CPU-heavy ML inference (Whisper, Kokoro) runs in a `ThreadPoolExecutor` so the event loop stays responsive. Each Claude turn spawns a fresh `claude -p --resume` subprocess.
 
-Eleven modules with narrow, swappable interfaces. See `docs/superpowers/specs/2026-04-11-voice-chat-design.md` for the full design and `docs/superpowers/plans/2026-04-11-voice-chat-implementation.md` for the build history.
+Eleven small modules with narrow Protocol-typed interfaces — STT, TTS, audio source, UI, LLM are all swappable. The full design lives in [`docs/superpowers/specs/2026-04-11-voice-chat-design.md`](docs/superpowers/specs/2026-04-11-voice-chat-design.md).
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `mic permission denied` | System Settings → Privacy & Security → Microphone → enable for your terminal app or browser |
+| `silero-vad download failed` | Ensure `~/.cache/torch/hub/` is writable |
+| `claude subprocess failed` | Run `claude --version` and `claude -p "test"` standalone first — the wrapper can't work if the CLI itself is broken |
+| `kokoro model not found` | Falls back to `say` automatically; re-run `./scripts/install` to download |
+| Whisper mishears the trigger | Increase `[triggers] fuzzy_max_edits` (try 3 or 4) or pick a more distinctive phrase |
+| Session UUID not found | Pointer references a deleted session — run `ccvoice --list` and pick a new one |
+| Usage limit reached | You've hit your Claude Pro/Max quota window. Wait it out |
+| Port 8765 already in use | Change `[web] port` in your config |
 
 ## Development
 
 ```bash
-# Run tests
+# Run tests (44 unit tests across state machine, config, keyword watcher, response
+# parser, session manager, claude runner. Audio/STT/TTS need hardware — manual.)
 uv run pytest -v
 
-# 44 unit tests across state, config, keyword_watcher, response_parser,
-# session_manager, claude_runner. Audio/transcriber/tts are tested manually
-# because they need hardware.
+# Frontend dev (HMR)
+cd web && npm run dev
+# Backend on http://127.0.0.1:8765, frontend dev server on http://127.0.0.1:5173
+
+# Build the wheel locally (includes web/dist/ via hatch force-include)
+cd web && npm run build && cd ..
+uv build
 ```
 
-## What's NOT in v1 (deliberately)
+## What's not in v1 (deliberately)
 
-- No streaming TTS (we wait for full Claude response before TTS, which is fine given slow-paced conversation)
+- No streaming TTS (we wait for the full Claude response — fine given slow conversation)
 - No daemon mode / global hotkey
-- No mid-conversation session switching (quit + relaunch)
-- No Windows / Linux support
-- No installer (uv/pip install only)
+- No mid-conversation session switching from the CLI (use the browser sidebar)
+- No Windows / Linux support tested
+- Kokoro download is optional, not bundled in the wheel (it's 350 MB)
 
-See the spec for the "Out-of-scope future work" list if you want to extend it.
+## Companion: claude-code-search
+
+If you want semantic search over your Claude Code conversation history, install [`ccsearch`](https://github.com/shivaam/claude-code-search) — `ccvoice`'s session search box uses it automatically when present (and silently does without otherwise).
 
 ## License
 
-Private project, not yet licensed for redistribution.
+MIT — see [LICENSE](LICENSE).

@@ -1,8 +1,26 @@
 [project]
-name = "voice-chat"
+name = "claude-code-voice"
 version = "0.1.0"
-description = "Voice interface for Claude Code Socratic learning sessions"
+description = "Browser + terminal voice interface for Claude Code — speak your turn, hear Claude's response, resume any session."
+readme = "README.md"
+license = "MIT"
 requires-python = ">=3.11"
+authors = [{name = "Shivam Rastogi"}]
+keywords = ["claude", "claude-code", "voice", "speech", "whisper", "kokoro", "tts", "stt", "socratic"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Environment :: Web Environment",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
     "faster-whisper>=1.0.0",
     "silero-vad>=5.0.0",
@@ -25,11 +43,25 @@ dev = [
 mlx = ["mlx-whisper>=0.2.0"]
 
 [project.scripts]
-voice-chat = "voice_chat.main:main"
+ccvoice = "voice_chat.main:main"
+
+[project.urls]
+Homepage = "https://github.com/shivaam/claude-code-voice"
+Repository = "https://github.com/shivaam/claude-code-voice"
+Issues = "https://github.com/shivaam/claude-code-voice/issues"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["voice_chat"]
+
+# Bundle the prebuilt React assets into the wheel so `pip install` works
+# without needing Node on the user's machine. Run `npm run build` (or
+# `./scripts/install`) before building/publishing the wheel.
+[tool.hatch.build.targets.wheel.force-include]
+"web/dist" = "voice_chat/web/static"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

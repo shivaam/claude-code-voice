@@ -26,6 +26,14 @@ class SessionInfo:
     preview: str
     project_dir: str  # e.g. "-Users-me-workspace-airflow"
     cwd: str = ""     # the working directory the session was created from
+    # Claude Code writes these as JSONL events inside the session file:
+    #   {"type": "custom-title", "customTitle": "..."}   — user-set, preferred
+    #   {"type": "ai-title",     "aiTitle":     "..."}   — AI-generated fallback
+    custom_title: str = ""
+    ai_title: str = ""
+    # Count of non-empty user messages. Lets the UI hide "empty" sessions
+    # (created by CLI tools that never actually sent a message).
+    user_message_count: int = 0
 
 
 @dataclass
@@ -166,13 +174,16 @@ class SessionManager:
             for jsonl in project_dir.glob("*.jsonl"):
                 uuid = jsonl.stem
                 mtime = jsonl.stat().st_mtime
-                preview = self._read_first_user_message(jsonl)
+                preview, custom_title, ai_title, user_count = self._scan_session_metadata(jsonl)
                 yield SessionInfo(
                     uuid=uuid,
                     path=jsonl,
                     mtime=mtime,
                     preview=preview or "",
                     project_dir=project_dir.name,
+                    custom_title=custom_title,
+                    ai_title=ai_title,
+                    user_message_count=user_count,
                 )
 
     def _find_uuid(self, uuid: str) -> str | None:
@@ -192,6 +203,32 @@ class SessionManager:
 
     def _read_first_user_message(self, jsonl: Path) -> str:
         """Read the first line of type 'user' and extract its text content."""
+        preview, _, _, _ = self._scan_session_metadata(jsonl)
+        return preview
+
+    def _scan_session_metadata(self, jsonl: Path) -> tuple[str, str, str, int]:
+        """Single-pass scan of a session JSONL.
+
+        Returns (preview, custom_title, ai_title, user_message_count). Claude
+        Code interleaves several event types:
+
+          - {"type": "user",         "message": {"content": ...}}  — counted; first is preview
+          - {"type": "custom-title", "customTitle": "..."}         — user-set title (preferred)
+          - {"type": "ai-title",     "aiTitle":     "..."}         — AI-generated title
+
+        We can't early-exit because we need the full user-message count to
+        distinguish "empty" sessions from real ones, but the read is cheap
+        even on long sessions (JSONL lines are small).
+
+        A "user message" here means a type:"user" line whose content is
+        non-empty, non-tool-result text. Claude Code writes bookkeeping
+        entries (tool results, system pings) as type:"user" too, so we
+        require actual text content before counting.
+        """
+        preview = ""
+        custom_title = ""
+        ai_title = ""
+        user_count = 0
         try:
             with open(jsonl, "r", encoding="utf-8") as f:
                 for line in f:
@@ -199,21 +236,30 @@ class SessionManager:
                         obj = json.loads(line)
                     except json.JSONDecodeError:
                         continue
-                    if obj.get("type") != "user":
-                        continue
-                    msg = obj.get("message", {})
-                    content = msg.get("content")
-                    if isinstance(content, str):
-                        return content[:200]
-                    if isinstance(content, list):
-                        # Anthropic content-blocks format
-                        for block in content:
-                            if isinstance(block, dict) and block.get("type") == "text":
-                                return str(block.get("text", ""))[:200]
-                    return ""
+                    t = obj.get("type")
+                    if t == "custom-title" and not custom_title:
+                        custom_title = str(obj.get("customTitle") or "").strip()
+                    elif t == "ai-title" and not ai_title:
+                        ai_title = str(obj.get("aiTitle") or "").strip()
+                    elif t == "user":
+                        msg = obj.get("message", {})
+                        content = msg.get("content")
+                        text = ""
+                        if isinstance(content, str):
+                            text = content
+                        elif isinstance(content, list):
+                            for block in content:
+                                if isinstance(block, dict) and block.get("type") == "text":
+                                    text = str(block.get("text", ""))
+                                    break
+                        text = text.strip()
+                        if text:
+                            user_count += 1
+                            if not preview:
+                                preview = text[:400]
         except OSError as e:
             log.warning("couldn't read %s: %s", jsonl, e)
-        return ""
+        return preview, custom_title, ai_title, user_count
 
     def _read_cwd_for_uuid(self, uuid: str) -> str:
         """Find the JSONL for this uuid and return the cwd to spawn

@@ -1,7 +1,9 @@
-"""voice-chat CLI entry point.
+"""ccvoice CLI entry point.
 
-Parses args, resolves the session, starts the three cooperating asyncio tasks
-(audio capture → transcriber → state machine), runs until Ctrl+C.
+Parses args, resolves the session. Default mode launches the browser UI
+(FastAPI + WebSocket + React SPA); ``--tui`` falls back to the original
+terminal interface (Textual/Rich) which runs the three cooperating asyncio
+tasks (audio capture → transcriber → state machine) in-process.
 """
 from __future__ import annotations
 
@@ -61,26 +63,30 @@ def setup_logging(cfg: Config, verbose: bool) -> None:
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        prog="voice-chat",
-        description="Voice interface for Claude Code Socratic sessions.",
+        prog="ccvoice",
+        description="Browser + terminal voice interface for Claude Code.",
     )
     p.add_argument(
         "session_arg",
         nargs="?",
-        help="Session UUID or search term (default: use pointer)",
+        help="Session UUID or search term (default: launch the picker in the browser)",
     )
     p.add_argument(
         "--list", action="store_true", help="List 10 recent sessions and exit"
     )
     p.add_argument(
-        "--web", action="store_true",
-        help="Start the web UI server instead of CLI"
+        "--tui", action="store_true",
+        help="Use the terminal UI instead of the browser (advanced)",
+    )
+    p.add_argument(
+        "--no-open", action="store_true",
+        help="Don't auto-open the browser when starting the web server",
     )
     p.add_argument(
         "--verbose", "-v", action="store_true", help="Debug logging"
     )
     p.add_argument(
-        "--version", action="version", version=f"voice-chat {__version__}"
+        "--version", action="version", version=f"ccvoice {__version__}"
     )
     return p.parse_args()
 
@@ -111,6 +117,8 @@ class ConversationLoop:
         text_queue: asyncio.Queue,
         cpu_pool: ThreadPoolExecutor,
         audio_capture=None,  # AudioSource — duck-typed
+        commit_mode: str = "trigger",       # "trigger" | "silence" | "both"
+        silence_seconds: float = 15.0,
     ) -> None:
         self.ui = ui
         self.kw = keyword_watcher
@@ -119,6 +127,8 @@ class ConversationLoop:
         self.text_queue = text_queue
         self.cpu_pool = cpu_pool
         self.audio_capture = audio_capture
+        self.commit_mode = commit_mode
+        self.silence_seconds = max(1.0, float(silence_seconds))
         self.conv = ConversationState(session_id=claude_runner.session_id)
         # Wall-clock time at which the last TTS playback ended. Segments
         # whose audio was captured before this are echoes of Claude's own
@@ -128,11 +138,46 @@ class ConversationLoop:
 
     async def run(self) -> None:
         """Main consume loop: pull transcribed segments, check keywords,
-        drive the state machine."""
+        drive the state machine.
+
+        Commit behavior depends on ``self.commit_mode``:
+          - "trigger" — wait indefinitely; only keyword match commits.
+          - "silence" — after any segment lands, wait up to ``silence_seconds``
+             for the next one; on timeout, auto-commit whatever's buffered.
+          - "both"    — either fires first.
+
+        Interrupts (barge-in) always require the interrupt keyword regardless
+        of mode — we never want silence to accidentally barge in on Claude.
+        """
         self.ui.set_state(State.IDLE)
-        log.debug("[loop] ConversationLoop started, state=IDLE")
+        log.debug("[loop] ConversationLoop started, state=IDLE, commit_mode=%s", self.commit_mode)
         while True:
-            seg: TranscribedSegment = await self.text_queue.get()
+            use_silence = (
+                self.commit_mode in ("silence", "both")
+                and self.conv.state == State.LISTENING
+                and len(self.conv.transcript_buffer) > 0
+            )
+            if use_silence:
+                try:
+                    seg: TranscribedSegment = await asyncio.wait_for(
+                        self.text_queue.get(), timeout=self.silence_seconds
+                    )
+                except asyncio.TimeoutError:
+                    async with self.conv.lock:
+                        # Re-check state/buffer under the lock — a TTS callback or
+                        # barge-in might have drained the buffer in the meantime.
+                        if (
+                            self.conv.state == State.LISTENING
+                            and self.conv.transcript_buffer
+                        ):
+                            log.debug(
+                                "[loop] silence timeout (%.1fs) — auto-committing turn",
+                                self.silence_seconds,
+                            )
+                            await self._handle_silence_commit()
+                    continue
+            else:
+                seg = await self.text_queue.get()
             log.debug(
                 "[loop] received segment: %r (state=%s, captured_at=%.3f)",
                 seg.text,
@@ -194,8 +239,18 @@ class ConversationLoop:
                     )
                     self._render_user_draft()
                 elif hit.kind == KeywordKind.COMMIT:
-                    log.debug("[loop] handling COMMIT")
-                    await self._handle_commit(hit)
+                    # In "silence"-only mode, the commit word is not active —
+                    # the user expects only the silence timer to fire. Strip
+                    # any accidental phrase from the buffer and keep listening.
+                    if self.commit_mode == "silence":
+                        log.debug("[loop] COMMIT keyword ignored in silence mode")
+                        self.conv.transcript_buffer = self.kw.strip_phrase(
+                            self.conv.transcript_buffer, hit
+                        )
+                        self._render_user_draft()
+                    else:
+                        log.debug("[loop] handling COMMIT")
+                        await self._handle_commit(hit)
 
     async def _barge_in(self) -> None:
         """Cancel in-flight TTS task, reset to LISTENING for the user's new turn."""
@@ -222,6 +277,23 @@ class ConversationLoop:
     def _render_user_draft(self) -> None:
         joined = " ".join(s.text for s in self.conv.transcript_buffer).strip()
         self.ui.update_user_draft(joined)
+
+    async def _handle_silence_commit(self) -> None:
+        """Commit the buffer as-is — no trigger word to strip."""
+        user_text = " ".join(s.text for s in self.conv.transcript_buffer).strip()
+        log.debug("[loop] silence-commit: %r", user_text)
+        self.conv.transcript_buffer = []
+        self.ui.commit_user_turn(user_text)
+
+        if not user_text:
+            self.conv.state = State.IDLE
+            self.ui.set_state(State.IDLE)
+            return
+
+        self.conv.state = State.SENDING
+        self.ui.set_state(State.SENDING)
+        task = asyncio.create_task(self._run_claude_and_tts(user_text))
+        self.conv.tts_task = task
 
     async def _handle_commit(self, hit: KeywordHit) -> None:
         # Strip trigger words from buffer
@@ -352,7 +424,7 @@ async def async_main() -> int:
         resolved = session_mgr.resolve_full(args.session_arg)
     except SessionNotFound as e:
         print(f"error: {e}", file=sys.stderr)
-        print("\nTry: voice-chat --list", file=sys.stderr)
+        print("\nTry: ccvoice --list", file=sys.stderr)
         return 1
 
     session_id = resolved.uuid
@@ -368,7 +440,7 @@ async def async_main() -> int:
     # Build runtime pieces
     audio_q: asyncio.Queue = asyncio.Queue()
     text_q: asyncio.Queue = asyncio.Queue()
-    cpu_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="voice-chat-cpu")
+    cpu_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ccvoice-cpu")
     loop = asyncio.get_running_loop()
 
     # All backends are instantiated via factories based on config. Each
@@ -406,6 +478,8 @@ async def async_main() -> int:
         text_queue=text_q,
         cpu_pool=cpu_pool,
         audio_capture=audio_capture,
+        commit_mode=cfg.triggers.mode,
+        silence_seconds=cfg.triggers.silence_seconds,
     )
 
     # PRE-WARM the STT model BEFORE Textual takes over the terminal.
@@ -467,14 +541,14 @@ async def async_main() -> int:
     from voice_chat.ui.textual_ui import TextualUI
     if isinstance(ui, TextualUI):
         print(
-            f"voice-chat ready. Resuming session {session_id[:8]}…",
+            f"ccvoice ready. Resuming session {session_id[:8]}…",
             file=sys.stderr,
         )
         await ui.run_app(lambda app: _run_voice_workers())
     else:
         ui.start()
         print(
-            f"voice-chat ready. Resuming session {session_id[:8]}…",
+            f"ccvoice ready. Resuming session {session_id[:8]}…",
             file=sys.stderr,
         )
         stop_event = asyncio.Event()
@@ -503,21 +577,40 @@ async def async_main() -> int:
 
 
 def main() -> int:
-    # --web short-circuits before asyncio.run() because uvicorn.run() starts
-    # its own event loop; nesting them raises "asyncio.run() cannot be
+    # Browser is the default UI. ``--tui`` opts into the terminal interface.
+    # The web path short-circuits before asyncio.run() because uvicorn.run()
+    # starts its own event loop; nesting them raises "asyncio.run() cannot be
     # called from a running event loop".
     args = parse_args()
-    if args.web:
+
+    # --list short-circuits in both modes — it's a stdout dump, no UI needed.
+    if args.list and not args.tui:
+        cfg = load_config()
+        setup_logging(cfg, args.verbose)
+        sm = SessionManager(pointer_path=Path(cfg.session.pointer_file).expanduser())
+        sessions = sm.list_recent(limit=10)
+        if not sessions:
+            print("No Claude Code sessions found under ~/.claude/projects/")
+            return 1
+        print("Most recent sessions:")
+        for i, s in enumerate(sessions, 1):
+            preview = s.preview[:60].replace("\n", " ")
+            print(f"  {i:2d}. {s.uuid}  {preview}")
+        return 0
+
+    if not args.tui:
         from voice_chat.web.server import start_server
         cfg = load_config()
         setup_logging(cfg, args.verbose)
         port = cfg.web.port
         host = cfg.web.host
         print(
-            f"Starting voice-chat web server at http://{host}:{port}",
+            f"ccvoice web server at http://{host}:{port}",
             file=sys.stderr,
         )
-        if cfg.web.open_browser:
+        # CLI flag wins over config; otherwise fall back to config preference.
+        should_open = (not args.no_open) and cfg.web.open_browser
+        if should_open:
             import webbrowser
             webbrowser.open(f"http://{host}:{port}")
         try:

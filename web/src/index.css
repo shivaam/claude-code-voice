@@ -4,38 +4,51 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --background: #0a0913;
-  --foreground: #e9e5f5;
-  --card: #14101f;
-  --card-foreground: #e9e5f5;
-  --popover: #14101f;
-  --popover-foreground: #e9e5f5;
-  --primary: #a78bfa;
-  --primary-foreground: #0a0913;
-  --secondary: #1f1a2e;
-  --secondary-foreground: #e9e5f5;
-  --muted: #14101f;
-  --muted-foreground: #837a96;
-  --accent: #1f1a2e;
-  --accent-foreground: #e9e5f5;
-  --destructive: #ff6b6b;
-  --border: #1f1a2e;
-  --input: #1f1a2e;
-  --ring: #a78bfa;
+  /* "Reading Room" — warm espresso + honey, layered surfaces so the eye can
+     actually see where panes begin and end. Three tones: outer app (darkest),
+     sidebar (mid), main content panel (lifted). */
+  /* Softer on the eyes — warm mid-grays instead of near-black, and the
+     foreground pulled down a touch so nothing glares. Clear surface tiers
+     are preserved via brightness, not via harsh near-black contrast. */
+  /* "Ceramic Studio" — warm unbleached paper, clay/terracotta accents,
+     deep warm ink. Inspired by pottery studios, Apartamento magazine,
+     Muji packaging. Readable for long reading sessions; no harsh white. */
+  --background: #f1e9d7;         /* outer — unbleached linen */
+  --sidebar: #ebe1cb;            /* sidebar — oat paper, noticeably deeper */
+  --panel: #faf4e6;              /* main content — lightest cream, lifted */
+  --foreground: #2a2218;         /* warm dark ink, not pure black */
+  --card: #ffffff;               /* elevated white for message bubbles */
+  --card-foreground: #2a2218;
+  --popover: #fbf6e9;
+  --popover-foreground: #2a2218;
+  --primary: #b25a34;            /* terracotta / clay */
+  --primary-foreground: #fbf6e9;
+  --secondary: #e4d8bf;
+  --secondary-foreground: #2a2218;
+  --muted: #e4d8bf;
+  --muted-foreground: #7a6d54;   /* aged bronze */
+  --accent: #e4d8bf;
+  --accent-foreground: #2a2218;
+  --destructive: #a83f22;
+  --border: #c9b894;             /* warm tan — clearly visible */
+  --border-soft: #d9caa7;
+  --input: #c9b894;
+  --ring: #b25a34;
 
-  /* App-specific additions */
-  --user: #4ade80;
-  --claude: #ff8fb4;
-  --code-accent: #7dd3fc;
-  --state-idle: #4a4459;
-  --state-listen: #4ade80;
-  --state-send: #fbbf24;
-  --state-speak: #ff8fb4;
+  /* App-specific additions — light-mode tuned */
+  --user: #55703a;               /* deep sage, readable on cream */
+  --claude: #9a4a2c;             /* darker terracotta */
+  --code-accent: #7a5a2e;        /* aged gold */
+  --state-idle: #bfae8e;
+  --state-listen: #55703a;
+  --state-send: #b87832;
+  --state-speak: #9a4a2c;
 
-  --radius: 0.625rem;
+  --radius: 0.5rem;
 
-  --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
-  --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', monospace;
+  --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Fraunces', Georgia, serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', monospace;
 }
 
 @theme inline {
@@ -57,9 +70,15 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-panel: var(--panel);
+  --color-border-soft: var(--border-soft);
   --color-user: var(--user);
   --color-claude: var(--claude);
   --color-code-accent: var(--code-accent);
+  --font-sans: var(--font-sans);
+  --font-display: var(--font-display);
+  --font-mono: var(--font-mono);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -77,6 +96,32 @@ html, body {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
+
+/* Soft paper warmth — a barely-there terracotta wash in one corner and
+   a very subtle grain, so cream surfaces read as "paper" not "beige div". */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(ellipse at 15% 0%, rgba(178, 90, 52, 0.06), transparent 55%),
+    radial-gradient(ellipse at 85% 100%, rgba(85, 112, 58, 0.04), transparent 55%);
+}
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.05;
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.3  0 0 0 0 0.22  0 0 0 0 0.12  0 0 0 0.9 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
+}
+#root { position: relative; z-index: 1; }
+
+.font-display { font-family: var(--font-display); font-optical-sizing: auto; }
 
 #root {
   height: 100vh;
@@ -108,14 +153,14 @@ html, body {
 }
 
 @keyframes pulse-listen {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.4); }
-  50%      { box-shadow: 0 0 0 5px rgba(74, 222, 128, 0); }
+  0%, 100% { box-shadow: 0 0 0 0 rgba(85, 112, 58, 0.45); }
+  50%      { box-shadow: 0 0 0 6px rgba(85, 112, 58, 0); }
 }
 @keyframes pulse-send {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.4); }
-  50%      { box-shadow: 0 0 0 5px rgba(251, 191, 36, 0); }
+  0%, 100% { box-shadow: 0 0 0 0 rgba(184, 120, 50, 0.45); }
+  50%      { box-shadow: 0 0 0 6px rgba(184, 120, 50, 0); }
 }
 @keyframes pulse-speak {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 143, 180, 0.4); }
-  50%      { box-shadow: 0 0 0 5px rgba(255, 143, 180, 0); }
+  0%, 100% { box-shadow: 0 0 0 0 rgba(154, 74, 44, 0.45); }
+  50%      { box-shadow: 0 0 0 6px rgba(154, 74, 44, 0); }
 }

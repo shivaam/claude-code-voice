@@ -108,7 +108,7 @@ class RichLiveUI:
         state_line = Text(f"state: {self._state.name}", style=state_style)
         header = Panel(
             state_line,
-            title="[bold]voice-chat[/bold]",
+            title="[bold]ccvoice[/bold]",
             border_style=state_style,
         )
 

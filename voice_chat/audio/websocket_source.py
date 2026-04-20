@@ -144,9 +144,20 @@ class WebSocketAudioSource:
 
     async def receive_loop(self) -> None:
         """Consume binary WS frames, slice into VAD-sized frames, run VAD."""
+        chunks_seen = 0
         try:
             while self._running:
                 data = await self.ws.receive_bytes()
+                chunks_seen += 1
+                if chunks_seen in (1, 10, 100) or chunks_seen % 500 == 0:
+                    # Diagnostic: confirm bytes are actually flowing and in the
+                    # expected range. Float32 PCM at 16kHz = 6.4KB / 100ms.
+                    pcm_f32_peek = np.frombuffer(data, dtype=np.float32)
+                    peak = float(np.max(np.abs(pcm_f32_peek))) if len(pcm_f32_peek) else 0.0
+                    log.info(
+                        "[audio-ws] chunks=%d bytes=%d samples=%d peak=%.4f",
+                        chunks_seen, len(data), len(pcm_f32_peek), peak,
+                    )
                 if self._muted:
                     continue
 

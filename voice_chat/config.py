@@ -77,6 +77,13 @@ class TriggersCfg:
     interrupt: str = "tiger stop"
     quit: str = "quit session"
     fuzzy_max_edits: int = 2
+    # How the user ends a turn:
+    #   "trigger"  — they must say the commit phrase (default, original behavior)
+    #   "silence"  — auto-commit after `silence_seconds` of no new speech
+    #   "both"     — whichever fires first
+    # Interrupt always requires the interrupt phrase regardless of mode.
+    mode: str = "trigger"
+    silence_seconds: float = 15.0
 
 
 @dataclass

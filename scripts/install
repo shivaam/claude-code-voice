@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# One-command setup for ccvoice. Run from the repo root:
+#
+#   ./scripts/install
+#
+# What this does:
+#   1. Verifies prerequisites (uv, npm, claude CLI)
+#   2. Builds the React frontend (web/dist) so the browser UI is ready
+#   3. Creates a Python venv via uv and installs the package + deps
+#      (the wheel includes the just-built web/dist via hatch force-include)
+#   4. Offers to download the Kokoro TTS model (optional; falls back to `say`)
+#
+# Re-running is safe — it skips work that's already done.
+
+set -euo pipefail
+
+REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." &> /dev/null && pwd)"
+cd "$REPO_ROOT"
+
+bold()  { printf "\033[1m%s\033[0m\n" "$*"; }
+green() { printf "\033[32m%s\033[0m\n" "$*"; }
+yellow(){ printf "\033[33m%s\033[0m\n" "$*"; }
+red()   { printf "\033[31m%s\033[0m\n" "$*"; }
+
+# ---------- 1/4: prerequisites ----------
+bold "[1/4] Checking prerequisites..."
+missing=0
+
+if ! command -v uv >/dev/null 2>&1; then
+  red "  ✗ uv not found. Install: brew install uv  (or see https://docs.astral.sh/uv/)"
+  missing=1
+else
+  green "  ✓ uv      $(uv --version | awk '{print $2}')"
+fi
+
+if ! command -v npm >/dev/null 2>&1; then
+  red "  ✗ npm not found. Install Node.js: brew install node"
+  missing=1
+else
+  green "  ✓ npm     $(npm --version)"
+fi
+
+if ! command -v claude >/dev/null 2>&1; then
+  yellow "  ! claude CLI not on PATH. Install Claude Code first: https://docs.claude.com/en/docs/claude-code"
+  yellow "    ccvoice will install but won't work until 'claude' is available."
+else
+  green "  ✓ claude  $(claude --version 2>/dev/null | head -1 || echo 'installed')"
+fi
+
+if [ "$missing" -eq 1 ]; then
+  red "Install the missing prerequisites and re-run ./scripts/install"
+  exit 1
+fi
+echo
+
+# ---------- 2/4: build web frontend ----------
+# Build BEFORE the Python install — the wheel's hatch.force-include rule
+# bundles web/dist/ into the package, so it must exist before pip install.
+bold "[2/4] Building browser UI..."
+cd web
+if [ ! -d node_modules ]; then
+  npm install --silent
+fi
+npm run build --silent >/dev/null
+cd ..
+green "  ✓ web/dist/ built"
+echo
+
+# ---------- 3/4: Python deps ----------
+bold "[3/4] Installing Python dependencies..."
+if [ ! -d ".venv" ]; then
+  uv venv >/dev/null
+fi
+# Editable install so local edits take effect immediately. The mlx extra is
+# Apple-Silicon-only; we try it but don't fail the install if it can't build.
+uv pip install -e . >/dev/null
+if [ "$(uname -m)" = "arm64" ] && [ "$(uname -s)" = "Darwin" ]; then
+  uv pip install -e ".[mlx]" >/dev/null 2>&1 || \
+    yellow "  ! mlx-whisper failed to install (optional, faster STT on M-series). Continuing."
+fi
+green "  ✓ Python env at .venv/"
+echo
+
+# ---------- 4/4: Kokoro TTS model (optional) ----------
+bold "[4/4] Kokoro TTS model (optional)..."
+KOKORO_DIR="$HOME/.cache/kokoro-onnx"
+KOKORO_MODEL="$KOKORO_DIR/kokoro-v0_19.onnx"
+KOKORO_VOICES="$KOKORO_DIR/voices-v1_0.bin"
+if [ -f "$KOKORO_MODEL" ] && [ -f "$KOKORO_VOICES" ]; then
+  green "  ✓ Kokoro model already present at $KOKORO_DIR"
+else
+  yellow "  Kokoro provides higher-quality TTS than macOS 'say' (~350 MB)."
+  yellow "  Download now? [y/N]"
+  read -r REPLY
+  if [[ "$REPLY" =~ ^[Yy]$ ]]; then
+    mkdir -p "$KOKORO_DIR"
+    BASE="https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
+    echo "  Downloading model..."
+    curl -L --fail --progress-bar "$BASE/kokoro-v0_19.onnx" -o "$KOKORO_MODEL" \
+      || { red "  Download failed. ccvoice will fall back to macOS 'say'."; rm -f "$KOKORO_MODEL"; }
+    echo "  Downloading voices..."
+    curl -L --fail --progress-bar "$BASE/voices-v1_0.bin" -o "$KOKORO_VOICES" \
+      || { red "  Download failed. ccvoice will fall back to macOS 'say'."; rm -f "$KOKORO_VOICES"; }
+    if [ -f "$KOKORO_MODEL" ] && [ -f "$KOKORO_VOICES" ]; then
+      green "  ✓ Kokoro installed."
+    fi
+  else
+    yellow "  Skipped. ccvoice will use macOS 'say' for TTS."
+  fi
+fi
+echo
+
+bold "Done."
+echo
+echo "Activate the venv and start ccvoice:"
+echo
+echo "  source .venv/bin/activate"
+echo "  ccvoice                  # opens the browser UI at http://127.0.0.1:8765"
+echo "  ccvoice --list           # list recent Claude Code sessions"
+echo "  ccvoice --tui            # terminal UI instead of browser"
+echo

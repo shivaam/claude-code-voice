@@ -11,6 +11,13 @@ export function useVoiceSession(sessionId: string) {
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [isConnected, setIsConnected] = useState(false)
+  // Whether the mic is currently armed. We don't auto-start because modern
+  // browsers require an explicit user gesture for getUserMedia; the React
+  // click-to-navigate gesture doesn't always carry through the async chain
+  // reliably. Explicit "Start listening" is also better UX — the user knows
+  // exactly when the mic is hot.
+  const [micArmed, setMicArmed] = useState(false)
+  const [micError, setMicError] = useState<string | null>(null)
   const wsRef = useRef<WebSocket | null>(null)
   const audioCtxRef = useRef<AudioContext | null>(null)
 
@@ -28,7 +35,7 @@ export function useVoiceSession(sessionId: string) {
   // the user has clicked "back").
   const ttsSourcesRef = useRef<AudioBufferSourceNode[]>([])
 
-  const { start: startMic, stop: stopMic } = useAudioCapture()
+  const { start: startMic, stop: stopMic, micLevel, micDevice } = useAudioCapture()
 
   // Stop all in-flight TTS playback immediately. Safe to call multiple times.
   const stopAllTTS = useCallback(() => {
@@ -76,6 +83,26 @@ export function useVoiceSession(sessionId: string) {
     ttsNextStartRef.current = startTime + samples.length / ttsSampleRateRef.current
   }, [])
 
+  // Load the full conversation history on mount. Runs in parallel with the
+  // WebSocket connection so the user sees their chat immediately — the WS
+  // handles only new events going forward.
+  useEffect(() => {
+    let cancelled = false
+    fetch(`/api/sessions/${sessionId}/history`)
+      .then(r => r.ok ? r.json() : [])
+      .then((rows: Array<{role: string; text: string; language?: string}>) => {
+        if (cancelled || !Array.isArray(rows)) return
+        setEntries(rows.map(r => ({
+          id: nextId(),
+          role: r.role as ConversationEntry['role'],
+          text: r.text,
+          language: r.language,
+        })))
+      })
+      .catch(() => { /* no history, that's fine */ })
+    return () => { cancelled = true }
+  }, [sessionId])
+
   // Connect WebSocket
   useEffect(() => {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -87,7 +114,8 @@ export function useVoiceSession(sessionId: string) {
 
     ws.onopen = () => {
       setIsConnected(true)
-      startMic(ws)
+      // DO NOT auto-start mic here. The user must click "Start listening"
+      // so the getUserMedia call happens inside an explicit user gesture.
     }
 
     ws.onmessage = (event) => {
@@ -167,6 +195,31 @@ export function useVoiceSession(sessionId: string) {
     ws.send(JSON.stringify(msg))
   }, [])
 
+  // Explicit start — fires inside a user gesture. Captures any permission
+  // errors so the UI can tell the user what's wrong instead of silently
+  // staying idle forever.
+  const startListening = useCallback(async () => {
+    const ws = wsRef.current
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      setMicError('Not connected yet — give it a moment.')
+      return
+    }
+    try {
+      setMicError(null)
+      await startMic(ws)
+      setMicArmed(true)
+    } catch (e: any) {
+      const msg =
+        e?.name === 'NotAllowedError'
+          ? 'Microphone permission denied. Allow it in the browser, then reload.'
+          : e?.name === 'NotFoundError'
+          ? 'No microphone found.'
+          : e?.message || 'Could not start microphone.'
+      setMicError(msg)
+      setMicArmed(false)
+    }
+  }, [startMic])
+
   // Pause the mic (e.g. while the practice modal is open) so we don't
   // double-process the user's voice into the main session's WS.
   const pauseMic = useCallback(() => {
@@ -174,11 +227,16 @@ export function useVoiceSession(sessionId: string) {
   }, [stopMic])
 
   const resumeMic = useCallback(() => {
+    if (!micArmed) return
     const ws = wsRef.current
     if (ws && ws.readyState === WebSocket.OPEN) {
       startMic(ws)
     }
-  }, [startMic])
+  }, [startMic, micArmed])
 
-  return { state, entries, draft, error, sendText, isConnected, pauseMic, resumeMic }
+  return {
+    state, entries, draft, error, sendText, isConnected,
+    pauseMic, resumeMic,
+    micArmed, micError, startListening, micLevel, micDevice,
+  }
 }

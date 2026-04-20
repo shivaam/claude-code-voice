@@ -26,3 +26,7 @@ uv.lock
 # Web frontend
 web/node_modules
 web/dist
+
+# Local Claude Code state (per-checkout settings, scheduled task locks, etc.)
+.claude/
+

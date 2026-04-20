@@ -27,7 +27,7 @@ class ClaudeContextTooLong(ClaudeError):
 
     Recovery: open the session in regular Claude Code (`claude --resume
     <uuid>`) and run `/compact` to summarize older turns, then come back
-    to voice-chat. Or start a new session.
+    to ccvoice. Or start a new session.
     """
 
 
@@ -147,10 +147,10 @@ class ClaudeRunner:
                     "Options to recover:\n"
                     "  1. Open the session in interactive Claude Code "
                     "(claude --resume <uuid>) and run /compact to summarize "
-                    "old turns. Then come back to voice-chat.\n"
+                    "old turns. Then come back to ccvoice.\n"
                     "  2. Try a model with a larger context window (e.g. "
                     "set [claude] model = 'claude-opus-4-6[1m]' in your config).\n"
-                    "  3. Start a new voice-chat session for a new topic."
+                    "  3. Start a new ccvoice session for a new topic."
                 )
 
             # Rate-limit / usage-limit errors

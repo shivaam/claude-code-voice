@@ -56,11 +56,11 @@ log = logging.getLogger(__name__)
 
 
 _STATE_STYLES = {
-    State.IDLE: ("dim", "voice-chat — IDLE"),
-    State.LISTENING: ("green", "voice-chat — LISTENING 🎙"),
-    State.SENDING: ("yellow", "voice-chat — SENDING ⏳"),
-    State.SPEAKING: ("cyan", "voice-chat — SPEAKING 🔊"),
-    State.INTERRUPTED: ("magenta", "voice-chat — INTERRUPTED"),
+    State.IDLE: ("dim", "ccvoice — IDLE"),
+    State.LISTENING: ("green", "ccvoice — LISTENING 🎙"),
+    State.SENDING: ("yellow", "ccvoice — SENDING ⏳"),
+    State.SPEAKING: ("cyan", "ccvoice — SPEAKING 🔊"),
+    State.INTERRUPTED: ("magenta", "ccvoice — INTERRUPTED"),
 }
 
 
@@ -140,7 +140,7 @@ class VoiceChatApp(App):
         yield Footer()
 
     def on_mount(self) -> None:
-        self.title = "voice-chat — IDLE"
+        self.title = "ccvoice — IDLE"
         self._conversation = self.query_one("#conversation", RichLog)
         self._draft = self.query_one("#draft", Static)
         self._error_log = self.query_one("#error-banner", RichLog)
@@ -181,7 +181,7 @@ class VoiceChatApp(App):
         self._safe_call(self._refresh_title)
 
     def _refresh_title(self) -> None:
-        _, title = _STATE_STYLES.get(self._state, ("white", f"voice-chat — {self._state.name}"))
+        _, title = _STATE_STYLES.get(self._state, ("white", f"ccvoice — {self._state.name}"))
         self.title = title
 
     def update_user_draft(self, text: str) -> None:

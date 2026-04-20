@@ -13,18 +13,22 @@ export function CodeBlock({ language, code }: Props) {
 
   useEffect(() => {
     let cancelled = false
+    // Rose Pine Dawn is a warm parchment-friendly light theme that sits well
+    // on the ceramic cream surface. github-dark would hand back white text
+    // on our white `bg-card`, which is invisible.
+    const theme = 'rose-pine-dawn'
     import('shiki').then(async ({ createHighlighter }) => {
       const highlighter = await createHighlighter({
-        themes: ['github-dark'],
+        themes: [theme],
         langs: [language || 'text'],
       })
       const highlighted = highlighter.codeToHtml(code, {
         lang: language || 'text',
-        theme: 'github-dark',
+        theme,
       })
       if (!cancelled) setHtml(highlighted)
     }).catch(() => {
-      if (!cancelled) setHtml(`<pre>${escapeHtml(code)}</pre>`)
+      if (!cancelled) setHtml(`<pre class="text-foreground">${escapeHtml(code)}</pre>`)
     })
     return () => { cancelled = true }
   }, [code, language])
@@ -52,8 +56,8 @@ export function CodeBlock({ language, code }: Props) {
         </Button>
       </div>
       <div
-        className="text-[13px] leading-relaxed overflow-x-auto p-4 [&_pre]:!bg-transparent [&_pre]:!m-0 [&_pre]:!p-0"
-        dangerouslySetInnerHTML={{ __html: html || `<pre>${escapeHtml(code)}</pre>` }}
+        className="text-[13px] leading-relaxed overflow-x-auto p-4 text-foreground [&_pre]:!bg-transparent [&_pre]:!m-0 [&_pre]:!p-0 [&_code]:!bg-transparent"
+        dangerouslySetInnerHTML={{ __html: html || `<pre class="text-foreground">${escapeHtml(code)}</pre>` }}
       />
     </div>
   )
